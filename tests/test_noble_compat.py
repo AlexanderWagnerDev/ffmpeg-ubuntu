@@ -70,6 +70,20 @@ class NobleCompatibilityTests(unittest.TestCase):
                 patch(debian)
             self.assertNotIn("override_dh_dwz", rules.read_text())
 
+    def test_accepts_future_libavutil_symbols_template(self):
+        with tempfile.TemporaryDirectory() as root:
+            debian = Path(root)
+            rules = debian / "rules"
+            symbols = debian / "libavutil62.symbols.in"
+            rules.write_text("%:\n\tdh $@\n")
+            symbols.write_text(
+                SYMBOLS.replace(".so.61 libavutil61", ".so.62 libavutil62")
+                .replace("@LIBAVUTIL_61", "@LIBAVUTIL_62")
+            )
+            patch(debian)
+            self.assertIn("override_dh_dwz", rules.read_text())
+            self.assertIn("(optional)av_vk_get", symbols.read_text())
+
     def test_validation_error_does_not_write_rules(self):
         with tempfile.TemporaryDirectory() as root:
             debian = Path(root)

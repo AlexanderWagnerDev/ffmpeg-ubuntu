@@ -178,6 +178,82 @@ class RuntimeDependsTests(unittest.TestCase):
             self.assertIn("Package: libavdevice64", metadata)
             self.assertTrue((debian / "libavcodec64.install").exists())
 
+    def test_future_major_symbol_version_tags_are_synced(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            debian = base / "debian"
+            debian.mkdir()
+            control_file = debian / "control"
+            control_file.write_text(
+                "Source: ffmpeg\n\n"
+                "Package: ffmpeg\nArchitecture: any\n\n"
+                "Package: libavcodec63\nArchitecture: any\n\n"
+                "Package: libavdevice63\nArchitecture: any\n"
+            )
+            (debian / "libavcodec63.symbols.in").write_text(
+                "libavcodec.so.63 libavcodec63 #MINVER#\n"
+                " LIBAVCODEC_63@LIBAVCODEC_63 @DEB_VERSION_EPOCH_UPSTREAM@\n"
+                " avcodec_version@LIBAVCODEC_63 7:9.0\n"
+            )
+            (debian / "libavdevice63.symbols.in").write_text(
+                "libavdevice.so.63 libavdevice63 #MINVER#\n"
+                " LIBAVDEVICE_63@LIBAVDEVICE_63 @DEB_VERSION_EPOCH_UPSTREAM@\n"
+            )
+            target = (64, 64, 13, 64, 62, 8, 11)
+            for old, major in zip(FFMPEG_RUNTIME, target):
+                prefix = old.rstrip("0123456789")
+                parent = base / prefix
+                parent.mkdir(exist_ok=True)
+                (parent / ("version.h" if prefix == "libavutil" else "version_major.h")).write_text(
+                    f"#define {prefix.upper()}_VERSION_MAJOR {major}\n"
+                )
+            packages = current_runtime_packages(base)
+            sync_abi_metadata(debian, packages)
+            codec = (debian / "libavcodec64.symbols.in").read_text()
+            self.assertIn("LIBAVCODEC_64@LIBAVCODEC_64", codec)
+            self.assertIn("avcodec_version@LIBAVCODEC_64", codec)
+            self.assertNotIn("LIBAVCODEC_63", codec)
+            device = (debian / "libavdevice64.symbols.in").read_text()
+            self.assertIn("LIBAVDEVICE_64@LIBAVDEVICE_64", device)
+
+    def test_repeated_future_major_updates_existing_new_scheme(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            debian = base / "debian"
+            debian.mkdir()
+            old_majors = (64, 64, 13, 64, 62, 8, 11)
+            new_majors = (65, 65, 14, 65, 63, 9, 12)
+            old_packages = tuple(
+                old.rstrip("0123456789") + str(major)
+                for old, major in zip(FFMPEG_RUNTIME, old_majors)
+            )
+            control_file = debian / "control"
+            control_file.write_text(
+                "Source: ffmpeg\n\n"
+                "Package: ffmpeg\nArchitecture: any\n\n"
+                f"Package: {old_packages[0]}\nArchitecture: any\n\n"
+                f"Package: {old_packages[1]}\nArchitecture: any\n"
+            )
+            (debian / f"{old_packages[0]}.symbols.in").write_text(
+                f"{old_packages[0].replace('libavcodec', 'libavcodec.so.')} "
+                f"{old_packages[0]} #MINVER#\n"
+                " LIBAVCODEC_64@LIBAVCODEC_64 @DEB_VERSION_EPOCH_UPSTREAM@\n"
+            )
+            for old, major in zip(FFMPEG_RUNTIME, new_majors):
+                prefix = old.rstrip("0123456789")
+                parent = base / prefix
+                parent.mkdir(exist_ok=True)
+                (parent / ("version.h" if prefix == "libavutil" else "version_major.h")).write_text(
+                    f"#define {prefix.upper()}_VERSION_MAJOR {major}\n"
+                )
+            packages = current_runtime_packages(base)
+            sync_abi_metadata(debian, packages)
+            self.assertIn(f"Package: {packages[0]}", control_file.read_text())
+            self.assertIn(f"Package: {packages[1]}", control_file.read_text())
+            symbols = (debian / f"{packages[0]}.symbols.in").read_text()
+            self.assertIn("LIBAVCODEC_65@LIBAVCODEC_65", symbols)
+            self.assertNotIn("LIBAVCODEC_64", symbols)
+
     def test_libavdevice_declares_raw1394_runtime_dependency(self):
         updated = add_device_library_dependency(CONTROL, "libavdevice63")
         self.assertIn(

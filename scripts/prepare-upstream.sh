@@ -9,7 +9,7 @@ DEBIAN_SOURCE="$(realpath "$2")"
 RELEASE="$3"
 [[ "$RELEASE" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "Invalid release version" >&2; exit 2; }
 
-for command in curl gpg tar patch dpkg-parsechangelog; do
+for command in curl gpg gpgv tar patch dpkg-parsechangelog; do
   command -v "$command" >/dev/null || { echo "Missing $command" >&2; exit 2; }
 done
 BASE="https://ffmpeg.org/releases"
@@ -34,7 +34,13 @@ gpg --homedir "$KEYRING" --batch --import "$KEYRING/ffmpeg-devel.asc"
 EXPECTED_FINGERPRINT="FCF986EA15E6E293A5644F10B4322F04D67658D8"
 gpg --homedir "$KEYRING" --batch --with-colons --fingerprint "$EXPECTED_FINGERPRINT" |
   grep -Fxq "fpr:::::::::$EXPECTED_FINGERPRINT:"
-gpg --homedir "$KEYRING" --batch --verify "$ORIG.asc" "$ORIG"
+# Verify only against the pinned key, not any other key in the fetched bundle.
+gpg --homedir "$KEYRING" --batch --export "$EXPECTED_FINGERPRINT" \
+  > "$KEYRING/ffmpeg-release-key.gpg"
+test -s "$KEYRING/ffmpeg-release-key.gpg"
+mkdir "$KEYRING/verify"
+gpgv --homedir "$KEYRING/verify" --keyring "$KEYRING/ffmpeg-release-key.gpg" \
+  "$ORIG.asc" "$ORIG"
 
 tar -xJf "$ORIG" -C "$WORK"
 [[ -d "$DEST" ]] || { echo "Unexpected upstream tarball directory structure" >&2; exit 1; }

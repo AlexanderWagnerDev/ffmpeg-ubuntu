@@ -214,15 +214,35 @@ def current_runtime_packages(source_root: Path) -> tuple[str, ...]:
 
 def sync_abi_metadata(debian: Path, packages: tuple[str, ...]) -> None:
     """Update Debian metadata for new SONAMEs without modifying upstream files."""
+    control = debian / "control"
+    control_text = control.read_text(encoding="utf-8") if control.is_file() else ""
+    top_level = [entry.name for entry in debian.iterdir()]
     replacement = {}
-    for old, new in zip(FFMPEG_RUNTIME, packages):
+    for new in packages:
+        new_prefix, new_major = re.fullmatch(r"(.+?)(\d+)", new).groups()
+        old_names = set(re.findall(
+            rf"(?m)^Package:[ \t]*({re.escape(new_prefix)}\d+)[ \t]*$", control_text
+        ))
+        for name in top_level:
+            match = re.fullmatch(rf"{re.escape(new_prefix)}(\d+)\..*", name)
+            if match:
+                old_names.add(f"{new_prefix}{match.group(1)}")
+        if not old_names:
+            continue
+        if len(old_names) != 1:
+            raise ValueError(
+                f"Conflicting existing package versions for {new_prefix}: {sorted(old_names)}"
+            )
+        old = old_names.pop()
         if old == new:
             continue
+        old_major = old[len(new_prefix):]
         replacement[old] = new
-        old_prefix, old_major = re.fullmatch(r"(.+?)(\d+)", old).groups()
-        new_prefix, new_major = re.fullmatch(r"(.+?)(\d+)", new).groups()
-        replacement[old_prefix + "-extra" + old_major] = new_prefix + "-extra" + new_major
-        replacement[old_prefix + ".so." + old_major] = new_prefix + ".so." + new_major
+        replacement[new_prefix + "-extra" + old_major] = new_prefix + "-extra" + new_major
+        replacement[new_prefix + ".so." + old_major] = new_prefix + ".so." + new_major
+        replacement[new_prefix.upper() + "_" + old_major] = (
+            new_prefix.upper() + "_" + new_major
+        )
 
     def rewrite(value: str) -> str:
         for old, new in sorted(replacement.items(), key=lambda item: -len(item[0])):

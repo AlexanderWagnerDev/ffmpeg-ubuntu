@@ -8,7 +8,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ubuntu_watch import fingerprint, published_source
 from ubuntu_security_watch import recent_advisories
-from needs_release import select_channel_revision
+from needs_release import select_channel_revision, ordering_base, ppa_decision
+from combine_release import combine
 from package_version import ubuntu_version
 from release_plan import compare_versions
 
@@ -61,7 +62,7 @@ class UbuntuWatchTests(unittest.TestCase):
         rev, repair = select_channel_revision(base, 30, new, versions, recovery=True)
         self.assertEqual((rev, repair), (402, 403))
         self.assertEqual(ubuntu_version(base, "noble", rev, new),
-                         "7:9.1-3.402+u000000000000~noble")
+                         "7:9.1-3+zppa402+u000000000000~noble")
 
     @unittest.skipUnless(shutil.which("dpkg"), "requires actual Debian version comparator")
     def test_fingerprint_upgrade_order(self):
@@ -85,8 +86,48 @@ class UbuntuWatchTests(unittest.TestCase):
         self.assertEqual(select_channel_revision(base, 30, token, versions), (402, 403))
 
     def test_legacy_revision_migration(self):
-        self.assertEqual(select_channel_revision("7:9.1-3", 30, "aaaaaaaaaaaa",
-                         {"noble": ["7:9.1-3.400~noble"]}), (402, 403))
+        base = "7:9.1-3"
+        legacy = "7:9.1-3.400~noble"
+        token = "aaaaaaaaaaaa"
+        anchor = ordering_base(base, {"noble": [legacy]})
+        self.assertEqual(anchor, "7:9.1-3.400")
+        published = ubuntu_version(anchor, "noble", 30, token)
+        self.assertGreater(compare_versions(published, legacy), 0)
+        self.assertEqual(ordering_base("7:9.1-3.1", {"noble": [published]}), anchor)
+        self.assertEqual(ordering_base("7:9.1-4", {"noble": [published]}), "7:9.1-4")
+        self.assertEqual(select_channel_revision(anchor, 30, token,
+                         {"noble": [published]}, recovery=True), (30, 31))
+        self.assertEqual(select_channel_revision(anchor, 30, "bbbbbbbbbbbb",
+                         {"noble": [published]}, recovery=True), (32, 33))
+
+    def test_odd_manual_minimum_reserves_recovery(self):
+        base, token = "7:9.1-3", "aaaaaaaaaaaa"
+        self.assertEqual(select_channel_revision(base, 101, token, {}, recovery=True),
+                         (102, 103))
+        self.assertEqual(select_channel_revision(base, 101, token,
+                         {"noble": [ubuntu_version(base, "noble", 103, token)]},
+                         recovery=True), (102, 103))
+
+    @patch("needs_release.enabled_arches", return_value={"amd64", "arm64"})
+    @patch("needs_release.binary_health", side_effect=[("failed", []), ("healthy", [])])
+    def test_targeted_ppa_recovery_and_new_suite(self, health, arches):
+        base, token = "7:9.1-3", "aaaaaaaaaaaa"
+        records = {series: [{"source_package_version": ubuntu_version(base, series, 102, token),
+                             "status": "Published"}] for series in ("noble", "resolute")}
+        records["stonking"] = []
+        targets, recoveries, revisions, healthy = ppa_decision(
+            base, dict.fromkeys(records, (102, 103)), token, records)
+        self.assertEqual(targets, ["noble", "stonking"])
+        self.assertEqual(recoveries, ["noble"])
+        self.assertEqual(revisions, {"noble": 103, "resolute": 102, "stonking": 102})
+        self.assertTrue(healthy)
+        ppa = {"base": base, "revisions": revisions, "targets": targets, "recoveries": recoveries}
+        pages = {"base": base, "revisions": dict.fromkeys(records, 103)}
+        decision = combine(base, 100, pages, ppa)
+        self.assertEqual(decision["ppa_targets"], targets)
+        self.assertEqual(decision["revisions"], {"noble": 103, "resolute": 103, "stonking": 104})
+        self.assertEqual(combine(base, 100, pages, ppa, force=True)["ppa_targets"], list(records))
+        self.assertEqual(combine(base, 100, pages, None)["ppa_targets"], [])
 
     def test_invalid_fingerprint_rejected(self):
         with self.assertRaises(ValueError):

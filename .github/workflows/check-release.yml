@@ -24,8 +24,12 @@ on:
         value: ${{ jobs.check.outputs.stable }}
       debian:
         value: ${{ jobs.check.outputs.debian }}
-      revision:
-        value: ${{ jobs.check.outputs.revision }}
+      revisions:
+        value: ${{ jobs.check.outputs.revisions }}
+      base:
+        value: ${{ jobs.check.outputs.base }}
+      ppa_targets:
+        value: ${{ jobs.check.outputs.ppa_targets }}
       ppa_health:
         value: ${{ jobs.check.outputs.ppa_health }}
       build:
@@ -56,7 +60,9 @@ jobs:
       security_check: ${{ steps.security.outcome }}
       stable: ${{ steps.plan.outputs.stable }}
       debian: ${{ steps.plan.outputs.debian }}
-      revision: ${{ steps.decide.outputs.revision }}
+      revisions: ${{ steps.decide.outputs.revisions }}
+      base: ${{ steps.decide.outputs.base }}
+      ppa_targets: ${{ steps.decide.outputs.ppa_targets }}
       ppa_health: ${{ steps.ppa.outputs.healthy }}
       build: ${{ steps.decide.outputs.build }}
       pages: ${{ steps.decide.outputs.pages }}
@@ -115,8 +121,13 @@ jobs:
           STABLE_VERSION: ${{ steps.plan.outputs.stable }}
           DEBIAN_VERSION: ${{ steps.plan.outputs.debian }}
           REVISION: ${{ steps.plan.outputs.revision }}
-          PAGES_REVISION: ${{ steps.pages.outputs.revision }}
-          PPA_REVISION: ${{ steps.ppa.outputs.revision }}
+          BASE: ${{ steps.plan.outputs.base }}
+          PAGES_BASE: ${{ steps.pages.outputs.base }}
+          PPA_BASE: ${{ steps.ppa.outputs.base }}
+          PAGES_REVISIONS: ${{ steps.pages.outputs.revisions }}
+          PPA_REVISIONS: ${{ steps.ppa.outputs.revisions }}
+          PPA_TARGETS: ${{ steps.ppa.outputs.targets }}
+          PPA_RECOVERIES: ${{ steps.ppa.outputs.recoveries }}
           FINGERPRINT: ${{ steps.plan.outputs.fingerprint }}
           PPA_HEALTH: ${{ steps.ppa.outputs.healthy }}
         run: |
@@ -137,20 +148,12 @@ jobs:
             ppa="$PPA_UPDATE"
             if [[ "$FORCE" == 'true' ]]; then ppa=true; fi
           fi
-          if [[ "$PAGES_CHECK" == 'success' ]]; then
-            [[ "$PAGES_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
-            if (( PAGES_REVISION > REVISION )); then REVISION="$PAGES_REVISION"; fi
-          fi
-          if [[ "$PPA_CHECK" == 'success' ]]; then
-            [[ "$PPA_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
-            if (( PPA_REVISION > REVISION )); then REVISION="$PPA_REVISION"; fi
-          fi
+          python3 scripts/combine_release.py
           build=false
           if [[ "$pages" == 'true' || "$ppa" == 'true' ]]; then
             build=true
           fi
           {
-            echo "revision=$REVISION"
             echo "build=$build"
             echo "pages=$pages"
             echo "ppa=$ppa"
@@ -162,7 +165,8 @@ jobs:
             echo ""
             echo "- Latest stable: ${STABLE_VERSION:-unavailable}"
             echo "- Debian source: $DEBIAN_VERSION"
-            echo "- Package revision: $REVISION"
+            echo "- Minimum package revision: $REVISION"
+            echo "- Suite-specific revisions and PPA targets: see release decision log"
             echo "- Ubuntu build-input fingerprint: $FINGERPRINT"
             echo "- Launchpad binary health: ${PPA_HEALTH:-unavailable}"
             echo "- Build required: $build"

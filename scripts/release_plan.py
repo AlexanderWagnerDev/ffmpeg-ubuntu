@@ -62,6 +62,16 @@ def package_base(debian: str, upstream: str) -> str:
     return f'{epoch}{upstream}-0.{debian_upstream}+{match.group("revision")}'
 
 
+def validate_ordering_base(canonical: str, selected: str) -> str:
+    """An ordering anchor must keep the actual epoch/upstream and not downgrade."""
+    actual, override = map(SOURCE_VERSION_RE.fullmatch, (canonical, selected))
+    if (not actual or not override
+            or any(actual.group(k) != override.group(k) for k in ("epoch", "upstream"))
+            or compare_versions(selected, canonical) < 0):
+        raise ValueError("Invalid package ordering base")
+    return selected
+
+
 def main():
     stable = latest_release()
     debian = debian_source_version()
@@ -78,7 +88,7 @@ def main():
     revision = max(automatic, int(requested))
     # Lazy import avoids a module cycle: the watcher uses compare_versions.
     from ubuntu_watch import scan
-    fingerprint, snapshot = scan(str(count))
+    fingerprint, snapshot = scan(f"{count}:{stable}:{debian}")
     ubuntu_sources = json.dumps({series: sources['ffmpeg']['version']
                                  for series, sources in snapshot.items()}, separators=(',', ':'))
     print(f"Stable {stable}; Debian source {debian}; base {base}; revision {revision}")

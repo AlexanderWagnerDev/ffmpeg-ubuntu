@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from release_plan import package_base, debian_source_version, compare_versions
+from release_plan import package_base, debian_source_version, compare_versions, validate_ordering_base
 from package_version import ubuntu_version
 from needs_release import pages_decision, ppa_suite_decision
 
@@ -26,6 +26,18 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertGreater(compare_versions(official, new), 0)
         self.assertGreater(compare_versions(old, "7:9.1-0.1~noble"), 0)
 
+    def test_point_style_donor_revision_is_newer(self):
+        old = ubuntu_version(package_base("7:9.0.2-6", "9.1"), "noble", 106)
+        new = ubuntu_version(package_base("7:9.0.2-6.1", "9.1"), "noble", 2)
+        self.assertGreater(compare_versions(new, old), 0)
+
+    def test_ordering_base_cannot_change_source_or_downgrade(self):
+        self.assertEqual(validate_ordering_base("7:9.1-3.1", "7:9.1-3.106"),
+                         "7:9.1-3.106")
+        for value in ("7:9.1-3", "7:9.2-3", "8:9.1-3"):
+            with self.assertRaises(ValueError):
+                validate_ordering_base("7:9.1-3.1", value)
+
     def test_reject_debian_ahead(self):
         with self.assertRaises(ValueError):
             package_base("7:9.2-1", "9.1")
@@ -41,27 +53,27 @@ class ReleasePlanTests(unittest.TestCase):
     def test_missing_arm64_triggers_update(self, versions):
         versions.side_effect = lambda series, arch: (
             [] if series == "noble" and arch == "arm64"
-            else [f"7:9.1-3.10~{series}"])
+            else [f"7:9.1-3+zppa10~{series}"])
         self.assertTrue(pages_decision("7:9.1-3", 10))
         self.assertEqual(versions.call_count, 6)
 
     @patch("needs_release.get_pages_versions")
     def test_same_candidate_no_rebuild(self, versions):
-        versions.side_effect = lambda series, arch: [f"7:9.1-3.10~{series}"]
+        versions.side_effect = lambda series, arch: [f"7:9.1-3+zppa10~{series}"]
         self.assertFalse(pages_decision("7:9.1-3", 10))
         self.assertTrue(pages_decision("7:9.1-3", 12))
 
     def test_historical_version_is_not_active_or_reusable(self):
-        candidate = "7:9.1-3.10~noble"
-        repair = "7:9.1-3.11~noble"
+        candidate = "7:9.1-3+zppa10~noble"
+        repair = "7:9.1-3+zppa11~noble"
         self.assertEqual(ppa_suite_decision(candidate, repair, [
             {"source_package_version": candidate, "status": "Superseded"}
         ], {"amd64"}), (True, True, True))
 
     @patch("needs_release.binary_health", return_value=("failed", ["arm64 failed"]))
     def test_failed_ppa_build_only_one_recovery(self, health):
-        candidate = "7:9.1-3.10~noble"
-        repair = "7:9.1-3.11~noble"
+        candidate = "7:9.1-3+zppa10~noble"
+        repair = "7:9.1-3+zppa11~noble"
         self.assertEqual(ppa_suite_decision(candidate, repair, [
             {"source_package_version": candidate, "status": "Published"}
         ], {"arm64"}), (True, True, True))
@@ -71,7 +83,7 @@ class ReleasePlanTests(unittest.TestCase):
 
     @patch("needs_release.binary_health", return_value=("pending", ["arm64 building"]))
     def test_pending_never_reuploads(self, health):
-        candidate = "7:9.1-3.10~noble"
-        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3.11~noble", [
+        candidate = "7:9.1-3+zppa10~noble"
+        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+zppa11~noble", [
             {"source_package_version": candidate, "status": "Pending"}
         ], {"arm64"}), (False, False, True))

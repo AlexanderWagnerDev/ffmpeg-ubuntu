@@ -13,16 +13,16 @@ class PackageVersionTests(unittest.TestCase):
     def test_resolute_version(self):
         self.assertEqual(
             MODULE.ubuntu_version("7:9.0.2-6", "resolute", 1),
-            "7:9.0.2-6.1~resolute",
+            "7:9.0.2-6+zppa1~resolute",
         )
 
     def test_supported_series(self):
         self.assertEqual(MODULE.ubuntu_version("7:9.0.2-6", "noble", 3),
-                         "7:9.0.2-6.3~noble")
+                         "7:9.0.2-6+zppa3~noble")
         self.assertEqual(MODULE.ubuntu_version("7:9.0.2-6", "resolute", 2),
-                         "7:9.0.2-6.2~resolute")
+                         "7:9.0.2-6+zppa2~resolute")
         self.assertEqual(MODULE.ubuntu_version("7:9.0.2-6", "stonking", 3),
-                         "7:9.0.2-6.3~stonking")
+                         "7:9.0.2-6+zppa3~stonking")
         with self.assertRaises(ValueError):
             MODULE.ubuntu_version("7:9.0.2-6", "jammy", 1)
 
@@ -34,7 +34,7 @@ class PackageVersionTests(unittest.TestCase):
 
     def test_future_major(self):
         self.assertEqual(MODULE.ubuntu_version("7:10.0-1", "resolute", 2),
-                         "7:10.0-1.2~resolute")
+                         "7:10.0-1+zppa2~resolute")
 
     def test_versions_upgrade_from_old_ubuntu_suffix(self):
         for series, previous in (
@@ -69,6 +69,13 @@ class PackageVersionTests(unittest.TestCase):
             ).returncode,
             0,
         )
+
+    def test_point_revision_beats_any_previous_generation(self):
+        old = MODULE.ubuntu_version("7:9.1-3", "noble", 106, "ffffffffffff")
+        new = MODULE.ubuntu_version("7:9.1-3.1", "noble", 2, "000000000000")
+        self.assertEqual(subprocess.run(
+            ["dpkg", "--compare-versions", new, "gt", old], check=False
+        ).returncode, 0)
 
     def test_rejects_bad_series_and_revision(self):
         with self.assertRaises(ValueError):

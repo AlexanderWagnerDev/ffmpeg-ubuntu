@@ -19,8 +19,12 @@ on:
         description: Exact Debian testing source version
         required: true
         type: string
-      revision:
-        description: Positive package revision
+      base:
+        description: Upgrade-safe package ordering base
+        required: true
+        type: string
+      revisions:
+        description: JSON map of positive package revisions by Ubuntu suite
         required: true
         type: string
 
@@ -42,16 +46,17 @@ jobs:
           persist-credentials: false
       - name: Validate package revision
         env:
-          REVISION: ${{ inputs.revision || '1' }}
+          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
         run: |
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || exit 2
       - name: Configure signed Debian source repository
         run: sudo bash scripts/setup-build-env.sh
       - name: Build and validate FFmpeg source
         env:
-          REVISION: ${{ inputs.revision }}
+          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
           FFMPEG_STABLE_VERSION: ${{ inputs.stable }}
           DEBIAN_SOURCE_VERSION: ${{ inputs.debian }}
+          PACKAGE_ORDERING_BASE: ${{ inputs.base }}
           UBUNTU_FINGERPRINT: ${{ inputs.fingerprint }}
           UBUNTU_SOURCE_VERSIONS: ${{ inputs.ubuntu_sources }}
         run: |

@@ -2,6 +2,11 @@ name: Publish to Launchpad PPA
 
 on:
   workflow_call:
+    inputs:
+      targets:
+        description: JSON list of suites requiring upload (noble, resolute, stonking)
+        required: true
+        type: string
     secrets:
       PPA_GPG_PRIVATE_KEY_B64:
         required: true
@@ -17,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        series: [noble, resolute, stonking]
+        series: ${{ fromJSON(inputs.targets) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

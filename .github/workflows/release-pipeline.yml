@@ -42,7 +42,8 @@ jobs:
     name: Build and test all Ubuntu packages
     uses: ./.github/workflows/build-release.yml
     with:
-      revision: ${{ needs.check.outputs.revision }}
+      revisions: ${{ needs.check.outputs.revisions }}
+      base: ${{ needs.check.outputs.base }}
       stable: ${{ needs.check.outputs.stable }}
       fingerprint: ${{ needs.check.outputs.fingerprint }}
       ubuntu_sources: ${{ needs.check.outputs.ubuntu_sources }}
@@ -68,6 +69,8 @@ jobs:
     if: needs.check.outputs.ppa == 'true'
     name: Sign and upload Launchpad PPA sources
     uses: ./.github/workflows/publish-ppa.yml
+    with:
+      targets: ${{ needs.check.outputs.ppa_targets }}
     permissions:
       contents: read
     secrets:

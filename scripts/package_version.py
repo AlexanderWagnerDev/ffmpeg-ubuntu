@@ -20,12 +20,12 @@ def ubuntu_version(debian_version: str, series: str, revision: int, fingerprint:
     if int(upstream.split(".", 1)[0]) < 9:
         raise ValueError(f"Unsupported FFmpeg release: {upstream}")
     # Keep the Ubuntu series visible without the verbose +ubuntuXX.XX~ppaN.
-    # A numeric packaging revision sorts above the previous +ubuntu... scheme
-    # and below the next upstream Debian packaging revision.
+    # +zppa sorts above the old +ubuntu suffix, but below a Debian point
+    # revision such as -3.1. A numeric suffix preserves generation ordering.
     if fingerprint and not re.fullmatch(r"[a-f0-9]{12}", fingerprint):
         raise ValueError("Invalid Ubuntu build-input fingerprint")
     marker = f"+u{fingerprint}" if fingerprint else ""
-    return f"{debian_version}.{revision}{marker}~{series}"
+    return f"{debian_version}+zppa{revision}{marker}~{series}"
 
 
 def main() -> None:

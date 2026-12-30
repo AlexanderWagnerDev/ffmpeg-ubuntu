@@ -55,11 +55,16 @@ fi
 DEBIAN_UPSTREAM="${DEBIAN_VERSION#*:}"
 DEBIAN_UPSTREAM="${DEBIAN_UPSTREAM%-*}"
 UPSTREAM_RELEASE="${FFMPEG_STABLE_VERSION:-$(python3 "$ROOT/scripts/latest_release.py")}"
-PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import package_base; import sys; print(package_base(*sys.argv[1:]))' "$DEBIAN_VERSION" "$UPSTREAM_RELEASE")"
 echo "Debian testing: $DEBIAN_UPSTREAM; upstream stable: $UPSTREAM_RELEASE"
 if dpkg --compare-versions "$DEBIAN_UPSTREAM" gt "$UPSTREAM_RELEASE"; then
   echo "Debian source is ahead of the latest official stable FFmpeg; refusing prerelease packaging" >&2
   exit 1
+fi
+PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import package_base; import sys; print(package_base(*sys.argv[1:]))' "$DEBIAN_VERSION" "$UPSTREAM_RELEASE")"
+if [[ -n "${PACKAGE_ORDERING_BASE:-}" ]]; then
+  # The release check may keep an older dot-generation ordering anchor.
+  # Never permit that anchor to change the epoch/upstream or lower the base.
+  PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import validate_ordering_base; import sys; print(validate_ordering_base(*sys.argv[1:]))' "$PACKAGE_BASE" "$PACKAGE_ORDERING_BASE")"
 fi
 if dpkg --compare-versions "$UPSTREAM_RELEASE" gt "$DEBIAN_UPSTREAM"; then
   bash "$ROOT/scripts/prepare-upstream.sh" "$WORK" "$SOURCE_DIR" "$UPSTREAM_RELEASE"

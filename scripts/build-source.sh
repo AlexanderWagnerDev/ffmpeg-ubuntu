@@ -35,7 +35,12 @@ cd "$WORK"
 # Start from the signed Debian source package and packaging files.
 # If upstream is newer, use the official FFmpeg-signed stable tarball.
 # Debian binary repositories are never added to Ubuntu.
-apt-get source ffmpeg
+if [[ -n "${DEBIAN_SOURCE_VERSION:-}" ]]; then
+  apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ffmpeg-debian-source.sources \
+    -o Dir::Etc::sourceparts=- source "ffmpeg=$DEBIAN_SOURCE_VERSION"
+else
+  apt-get source ffmpeg
+fi
 
 mapfile -t source_dirs < <(find "$WORK" -maxdepth 1 -mindepth 1 -type d -name 'ffmpeg-*' | sort)
 if [[ "${#source_dirs[@]}" -ne 1 ]]; then
@@ -44,10 +49,13 @@ if [[ "${#source_dirs[@]}" -ne 1 ]]; then
 fi
 SOURCE_DIR="${source_dirs[0]}"
 DEBIAN_VERSION="$(dpkg-parsechangelog --file "$SOURCE_DIR/debian/changelog" --show-field Version)"
-DEBIAN_EPOCH="${DEBIAN_VERSION%%:*}"
+if [[ -n "${DEBIAN_SOURCE_VERSION:-}" && "$DEBIAN_VERSION" != "$DEBIAN_SOURCE_VERSION" ]]; then
+  echo "Debian source version does not match release plan" >&2; exit 1
+fi
 DEBIAN_UPSTREAM="${DEBIAN_VERSION#*:}"
 DEBIAN_UPSTREAM="${DEBIAN_UPSTREAM%-*}"
-UPSTREAM_RELEASE="$(python3 "$ROOT/scripts/latest_release.py")"
+UPSTREAM_RELEASE="${FFMPEG_STABLE_VERSION:-$(python3 "$ROOT/scripts/latest_release.py")}"
+PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import package_base; import sys; print(package_base(*sys.argv[1:]))' "$DEBIAN_VERSION" "$UPSTREAM_RELEASE")"
 echo "Debian testing: $DEBIAN_UPSTREAM; upstream stable: $UPSTREAM_RELEASE"
 if dpkg --compare-versions "$DEBIAN_UPSTREAM" gt "$UPSTREAM_RELEASE"; then
   echo "Debian source is ahead of the latest official stable FFmpeg; refusing prerelease packaging" >&2
@@ -56,9 +64,8 @@ fi
 if dpkg --compare-versions "$UPSTREAM_RELEASE" gt "$DEBIAN_UPSTREAM"; then
   bash "$ROOT/scripts/prepare-upstream.sh" "$WORK" "$SOURCE_DIR" "$UPSTREAM_RELEASE"
   SOURCE_DIR="$WORK/ffmpeg-$UPSTREAM_RELEASE"
-  # A revision of 0 keeps a later official Debian package revision newer.
-  DEBIAN_VERSION="$DEBIAN_EPOCH:$UPSTREAM_RELEASE-0"
 fi
+DEBIAN_VERSION="$PACKAGE_BASE"
 NEW_VERSION="$(python3 "$ROOT/scripts/package_version.py" "$DEBIAN_VERSION" "$SERIES" "$REVISION")"
 # Select the compatibility level from the TARGET Ubuntu suite (not the CI
 # runner): Noble/Resolute provide debhelper 13, Stonking provides debhelper 14.

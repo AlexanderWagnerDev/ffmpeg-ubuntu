@@ -75,15 +75,15 @@ The Debian FFmpeg source package produces the `ffmpeg` and `ffplay` tools, `ffpr
 
 The [FFmpeg release pipeline](https://github.com/AlexanderWagnerDev/ffmpeg-ubuntu/actions/workflows/release-pipeline.yml) is the **only scheduled publishing entry point**. It runs a daily upstream check (GitHub Actions schedules runs using cron and may delay the actual start) and is also available through **Actions → FFmpeg release pipeline → Run workflow** on the `main` branch.
 
-1. **Check:** Compare the latest official stable FFmpeg release against the published versions in both channels.
+1. **Check:** Resolve the latest official stable FFmpeg release and the exact Debian testing source version from a signed index. Compare the complete candidate Debian package version against all supported Pages architectures and active PPA sources; check the PPA's enabled binary architectures and build states.
 2. **Build and test:** If either channel needs an update, prepare source packages for Noble, Resolute, and Stonking; then build and smoke-test all six native Ubuntu/architecture combinations. All builds must pass.
 3. **Publish:** Only after all tests pass, sign and deploy the GitHub Pages APT repository and/or sign and upload sources to the Launchpad PPA, depending on which channel needs updating.
 
 The stages use [reusable GitHub Actions workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows). Source and binary artifacts stay in the **same pipeline run**, rather than rebuilding separately for each publication channel. If neither channel needs updating, the pipeline exits without building.
 
-Manual runs accept a positive `revision` (default `1`) and a `force` toggle (default `false`). Set `force=true` to rebuild even if the stable version is already published; the Launchpad publisher still refuses to upload a duplicate or older package version. Increase `revision` when deliberately rebuilding an already published upstream version.
+Manual runs accept an optional positive `revision` (minimum package revision; empty selects the automatic revision) and a `force` toggle (default `false`). The automatic revision is twice the first-parent commit count affecting packaging scripts or the release build workflow, so changes trigger the next scheduled release even if FFmpeg and Debian versions are unchanged. The next odd revision is reserved for one automatic PPA recovery upload after failed or missing binary builds. A still-failing recovery reports an error instead of endlessly uploading new sources. Set a higher manual revision or retry the failed build in Launchpad after resolving the cause. `force=true` rebuilds even when versions are unchanged; duplicate or older source uploads remain blocked. An explicit revision higher than the automatic one takes precedence for that run.
 
-The source-package and binary validation workflows remain available for development CI, but have **no independent release schedule**. The signing secrets must be configured before publishing; Launchpad's subsequent builds are asynchronous and may still fail or require time to become available.
+The source-package and binary validation workflows remain available for development CI, but have **no independent release schedule**. The signing secrets must be configured before publishing; Launchpad's subsequent builds are asynchronous and may still fail or require time to become available; the next scheduled check examines their state.
 
 ### Package version format
 
@@ -95,7 +95,7 @@ The Ubuntu rebuilds use short, codename-tagged Debian versions without the old `
 | 26.04 Resolute | `7:9.0.2-6.1~resolute` |
 | 26.10 Stonking | `7:9.0.2-6.1~stonking` |
 
-Revision `2` gives `-6.2~resolute`, and so on. The package version includes Debian's epoch and packaging revision; it is intentionally not just the upstream FFmpeg version. Debian's version comparator confirms the new `-6.1~resolute` revision is higher than the previous `-6+ubuntu26.04~ppa1` package, preserving upgrades for existing installations. The central daily check triggers a one-time republish when only the old suffix exists for the latest upstream release; subsequent checks skip once a matching current-scheme version is published. Rebuilding a *previously published* package still requires a new revision.
+Revision `2` gives `-6.2~resolute`, and so on. Scheduled builds use the automatic revision instead of assuming revision `1`. When upstream is ahead of Debian, the fallback base records the Debian donor version (for example `7:9.1-0.9.0.2+6`), allowing donor packaging updates to trigger releases while remaining below the subsequent official Debian `-1` revision. The package version includes Debian's epoch and packaging revision; it is intentionally not just the upstream FFmpeg version. Debian's version comparator confirms the new `-6.1~resolute` revision is higher than the previous `-6+ubuntu26.04~ppa1` package, preserving upgrades for existing installations. The central daily check compares full Debian versions using dpkg, including the Debian packaging revision. Already-current targets do not trigger another build.
 
 ### Publication safeguards
 
@@ -103,7 +103,7 @@ The GitHub Pages and Launchpad version checks run **independently**. If either s
 
 Before deployment, the Pages publisher compares the candidate `ffmpeg` Debian package version against the **live APT index** for all six supported Ubuntu/architecture targets using `dpkg --compare-versions`. If even one candidate is older than the public version, the complete Pages deployment is skipped; the Launchpad PPA upload can proceed independently.
 
-For Launchpad, `Deleted` and `Obsolete` source records do **not** count as current published releases. The duplicate-upload guard still accounts for historical uploaded versions, including `Superseded`, because Launchpad may reject a reused version number. If a previously uploaded package was removed, publish a new package revision instead of reusing its exact version.
+For Launchpad, only `Published` and `Pending` source records count as active; `Superseded`, `Deleted` and `Obsolete` records do not. The duplicate-upload guard still accounts for historical uploaded versions, including `Superseded`, because Launchpad may reject a reused version number. If a previously uploaded package was removed, the pipeline may use its reserved recovery revision; otherwise explicitly increase the revision. The check inspects the currently enabled PPA processors (excluding Noble's unsupported amd64v3), build states and actual FFmpeg binary publications. Pending work is reported without duplicate uploads; newly missing binaries receive a 24-hour publication grace period. Launchpad builds remain asynchronous and are checked again on the next scheduled run.
 
 ### Release changelog
 

@@ -8,7 +8,20 @@ on:
         type: boolean
         default: false
         required: false
+      revision:
+        description: Minimum package revision (empty selects automatic revision)
+        type: string
+        required: false
+        default: ''
     outputs:
+      stable:
+        value: ${{ jobs.check.outputs.stable }}
+      debian:
+        value: ${{ jobs.check.outputs.debian }}
+      revision:
+        value: ${{ jobs.check.outputs.revision }}
+      ppa_health:
+        value: ${{ jobs.check.outputs.ppa_health }}
       build:
         description: Whether a complete validated build is required
         value: ${{ jobs.check.outputs.build }}
@@ -32,6 +45,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     outputs:
+      stable: ${{ steps.plan.outputs.stable }}
+      debian: ${{ steps.plan.outputs.debian }}
+      revision: ${{ steps.decide.outputs.revision }}
+      ppa_health: ${{ steps.ppa.outputs.healthy }}
       build: ${{ steps.decide.outputs.build }}
       pages: ${{ steps.decide.outputs.pages }}
       ppa: ${{ steps.decide.outputs.ppa }}
@@ -49,14 +66,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Configure signed Debian testing source index
+        run: sudo bash scripts/setup-build-env.sh --check-only
+      - name: Resolve release plan from official upstream and Debian
+        id: plan
+        env:
+          REQUESTED_REVISION: ${{ inputs.revision }}
+        run: python3 scripts/release_plan.py
       - name: Compare stable FFmpeg with GitHub Pages APT
         id: pages
         continue-on-error: true
-        run: python3 scripts/needs_release.py --channel pages
+        env:
+          BASE: ${{ steps.plan.outputs.base }}
+          REVISION: ${{ steps.plan.outputs.revision }}
+          REPAIR_REVISION: ${{ steps.plan.outputs.repair_revision }}
+        run: python3 scripts/needs_release.py --channel pages --base "$BASE" --revision "$REVISION" --repair-revision "$REPAIR_REVISION"
       - name: Compare stable FFmpeg with Launchpad PPA
         id: ppa
         continue-on-error: true
-        run: python3 scripts/needs_release.py --channel ppa
+        env:
+          BASE: ${{ steps.plan.outputs.base }}
+          REVISION: ${{ steps.plan.outputs.revision }}
+          REPAIR_REVISION: ${{ steps.plan.outputs.repair_revision }}
+        run: python3 scripts/needs_release.py --channel ppa --base "$BASE" --revision "$REVISION" --repair-revision "$REPAIR_REVISION"
       - name: Decide which channels require publication
         id: decide
         shell: bash
@@ -66,7 +99,12 @@ jobs:
           PPA_UPDATE: ${{ steps.ppa.outputs.update }}
           PAGES_CHECK: ${{ steps.pages.outcome }}
           PPA_CHECK: ${{ steps.ppa.outcome }}
-          STABLE_VERSION: ${{ steps.pages.outputs.version || steps.ppa.outputs.version }}
+          STABLE_VERSION: ${{ steps.plan.outputs.stable }}
+          DEBIAN_VERSION: ${{ steps.plan.outputs.debian }}
+          REVISION: ${{ steps.plan.outputs.revision }}
+          REPAIR_REVISION: ${{ steps.plan.outputs.repair_revision }}
+          PPA_RECOVERY: ${{ steps.ppa.outputs.recovery }}
+          PPA_HEALTH: ${{ steps.ppa.outputs.healthy }}
         run: |
           set -euo pipefail
           pages=false
@@ -85,11 +123,15 @@ jobs:
             ppa="$PPA_UPDATE"
             if [[ "$FORCE" == 'true' ]]; then ppa=true; fi
           fi
+          if [[ "$PPA_CHECK" == 'success' && "$PPA_RECOVERY" == 'true' ]]; then
+            REVISION="$REPAIR_REVISION"
+          fi
           build=false
           if [[ "$pages" == 'true' || "$ppa" == 'true' ]]; then
             build=true
           fi
           {
+            echo "revision=$REVISION"
             echo "build=$build"
             echo "pages=$pages"
             echo "ppa=$ppa"
@@ -100,6 +142,9 @@ jobs:
             echo "### FFmpeg release check"
             echo ""
             echo "- Latest stable: ${STABLE_VERSION:-unavailable}"
+            echo "- Debian source: $DEBIAN_VERSION"
+            echo "- Package revision: $REVISION"
+            echo "- Launchpad binary health: ${PPA_HEALTH:-unavailable}"
             echo "- Build required: $build"
             echo "- GitHub Pages check: $PAGES_CHECK (publish: $pages)"
             echo "- Launchpad PPA check: $PPA_CHECK (publish: $ppa)"

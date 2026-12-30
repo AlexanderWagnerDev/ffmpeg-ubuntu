@@ -8,8 +8,11 @@ import re
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from check_launchpad import fetch_versions
-from latest_release import latest_release, version_tuple
+from check_launchpad import fetch_sources
+from package_version import ubuntu_version
+from ppa_health import active_source, binary_health, enabled_arches, OWNER, ARCHIVE
+from release_plan import compare_versions, newest
+from latest_release import version_tuple
 
 
 def upstream_from_debian_version(value: str) -> str | None:
@@ -74,28 +77,84 @@ def get_pages_versions(series: str, arch: str = "amd64") -> list[str]:
     return result
 
 
+def pages_decision(base: str, revision: int) -> bool:
+    needed = False
+    ahead = []
+    for series in SERIES:
+        candidate = ubuntu_version(base, series, revision)
+        for arch in ("amd64", "arm64"):
+            versions = get_pages_versions(series, arch)
+            current = newest(versions)
+            changed = current is None or compare_versions(current, candidate) < 0
+            print(f"pages/{series}/{arch}: {current or 'none'}; candidate {candidate}: {changed}")
+            needed |= changed
+            if current is not None and compare_versions(current, candidate) > 0:
+                ahead.append(f"{series}/{arch}: {current} > {candidate}")
+    if needed and ahead:
+        raise RuntimeError("Pages repair would downgrade existing targets; increase revision: " + "; ".join(ahead))
+    return needed
+
+
+def ppa_suite_decision(candidate: str, repair: str, sources: list[dict], arches: set[str]):
+    """Return (update, repair_required, healthy), avoiding reused source versions."""
+    active = active_source(sources)
+    history = newest([s["source_package_version"] for s in sources])
+    if active is None or compare_versions(active["source_package_version"], candidate) < 0:
+        if history is None or compare_versions(candidate, history) > 0:
+            return True, False, True
+        if compare_versions(repair, history) > 0:
+            return True, True, True
+        print("::error::Candidate version already used; explicitly increase revision")
+        return False, False, False
+
+    current = active["source_package_version"]
+    status, messages = binary_health(active, arches)
+    print(f"PPA {current}: {status}; {'; '.join(messages)}")
+    if status != "failed":
+        return False, False, True
+    if history is not None and compare_versions(repair, history) > 0:
+        print("::warning::One automatic recovery upload will be attempted")
+        return True, True, True
+    print("::error::PPA builds or publications failed; inspect Launchpad and retry or increase revision")
+    return False, False, False
+
+
+def ppa_decision(base: str, revision: int, repair_revision: int) -> tuple[bool, bool, bool]:
+    enabled = enabled_arches()
+    needed, recovery, healthy = False, False, True
+    for series in SERIES:
+        arches = enabled - ({"amd64v3"} if series == "noble" else set())
+        if not arches:
+            raise ValueError(f"No eligible enabled PPA processors for {series}")
+        sources = fetch_sources(OWNER, ARCHIVE, series)
+        candidate = ubuntu_version(base, series, revision)
+        repair = ubuntu_version(base, series, max(revision, repair_revision))
+        print(f"ppa/{series}: candidate {candidate}; enabled: {sorted(arches)}")
+        update, retry, ok = ppa_suite_decision(candidate, repair, sources, arches)
+        needed |= update
+        recovery |= retry
+        healthy &= ok
+    return needed, recovery, healthy
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--channel", choices=["ppa", "pages"], required=True)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--revision", type=int, required=True)
+    parser.add_argument("--repair-revision", type=int, required=True)
     args = parser.parse_args()
-
-    latest = latest_release()
-    needed = False
-    for series in SERIES:
-        if args.channel == "ppa":
-            versions = fetch_versions("alexanderwagnerdev", "ffmpeg", series, exclude_removed=True)
-        else:
-            versions = get_pages_versions(series)
-        changed = publication_needs_update(latest, versions, series)
-        needed |= changed
-        print(f"{args.channel}/{series}: {versions or 'none'}; stable {latest}: {changed}")
-    print(f"Missing suite or newer stable FFmpeg release: {needed}")
-
+    recovery, healthy = False, True
+    if args.channel == "pages":
+        needed = pages_decision(args.base, args.revision)
+    else:
+        needed, recovery, healthy = ppa_decision(args.base, args.revision, args.repair_revision)
+    print(f"Update needed: {needed}; recovery: {recovery}; healthy: {healthy}")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"update={'true' if needed else 'false'}\n")
-            handle.write(f"version={latest}\n")
+            for name, value in (("update", needed), ("recovery", recovery), ("healthy", healthy)):
+                handle.write(f"{name}={str(value).lower()}\n")
 
 
 if __name__ == "__main__":

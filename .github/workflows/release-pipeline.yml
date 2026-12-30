@@ -12,10 +12,10 @@ on:
         required: true
         default: false
       revision:
-        description: Positive Ubuntu package revision (raise to rebuild an existing version)
+        description: Minimum Ubuntu package revision (empty selects automatic revision)
         type: string
-        required: true
-        default: '1'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -32,6 +32,7 @@ jobs:
     uses: ./.github/workflows/check-release.yml
     with:
       force: ${{ inputs.force || false }}
+      revision: ${{ inputs.revision || '' }}
     permissions:
       contents: read
 
@@ -41,7 +42,9 @@ jobs:
     name: Build and test all Ubuntu packages
     uses: ./.github/workflows/build-release.yml
     with:
-      revision: ${{ inputs.revision || '1' }}
+      revision: ${{ needs.check.outputs.revision }}
+      stable: ${{ needs.check.outputs.stable }}
+      debian: ${{ needs.check.outputs.debian }}
     permissions:
       contents: read
 
@@ -83,6 +86,7 @@ jobs:
           CHECK_RESULT: ${{ needs.check.result }}
           PAGES_CHECK: ${{ needs.check.outputs.pages_check }}
           PPA_CHECK: ${{ needs.check.outputs.ppa_check }}
+          PPA_HEALTH: ${{ needs.check.outputs.ppa_health }}
         run: |
           set -euo pipefail
           failed=0
@@ -96,6 +100,10 @@ jobs:
           fi
           if [[ "$PPA_CHECK" != 'success' ]]; then
             echo "::error::Launchpad PPA version check failed; PPA publishing was blocked"
+            failed=1
+          fi
+          if [[ "$PPA_CHECK" == 'success' && "$PPA_HEALTH" != 'true' ]]; then
+            echo "::error::Launchpad binary publication is incomplete or failed; see release check"
             failed=1
           fi
           exit "$failed"

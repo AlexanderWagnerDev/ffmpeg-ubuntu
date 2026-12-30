@@ -2,8 +2,17 @@ name: FFmpeg release pipeline
 
 on:
   schedule:
-    # Daily (GitHub Actions requires a 5-field cron expression).
-    - cron: '0 0 * * *'
+    # Four checks per day, offset from the crowded top of the hour (UTC).
+    - cron: '17 */6 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/**'
+      - '.github/workflows/release-pipeline.yml'
+      - '.github/workflows/check-release.yml'
+      - '.github/workflows/build-release.yml'
+      - '.github/workflows/pages-apt.yml'
+      - '.github/workflows/publish-ppa.yml'
   workflow_dispatch:
     inputs:
       force:
@@ -80,15 +89,21 @@ jobs:
   check-health:
     needs: [check, build, pages, ppa]
     if: always()
-    name: Report release-check failures
+    name: Report release and publication failures
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - name: Fail if either publication channel could not be checked
+      - name: Validate required checks, builds and publications
         shell: bash
         env:
           CHECK_RESULT: ${{ needs.check.result }}
+          BUILD_REQUIRED: ${{ needs.check.outputs.build }}
+          PAGES_REQUIRED: ${{ needs.check.outputs.pages }}
+          PPA_REQUIRED: ${{ needs.check.outputs.ppa }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          PAGES_RESULT: ${{ needs.pages.result }}
+          PPA_RESULT: ${{ needs.ppa.result }}
           PAGES_CHECK: ${{ needs.check.outputs.pages_check }}
           PPA_CHECK: ${{ needs.check.outputs.ppa_check }}
           PPA_HEALTH: ${{ needs.check.outputs.ppa_health }}
@@ -115,5 +130,23 @@ jobs:
           if [[ "$SECURITY_CHECK" != 'success' ]]; then
             echo "::error::Ubuntu security advisory watch could not be completed; package publication was independent"
             failed=1
+          fi
+          if [[ "$CHECK_RESULT" == 'success' ]]; then
+            check_required_job() {
+              local name="$1" required="$2" result="$3"
+              if [[ "$required" != 'true' && "$required" != 'false' ]]; then
+                echo "::error::$name has no valid release decision: $required"
+                failed=1
+              elif [[ "$required" == 'true' && "$result" != 'success' ]]; then
+                echo "::error::Required $name did not complete successfully: $result"
+                failed=1
+              elif [[ "$required" == 'false' && "$result" != 'skipped' ]]; then
+                echo "::error::$name unexpectedly ended with: $result"
+                failed=1
+              fi
+            }
+            check_required_job 'package build' "$BUILD_REQUIRED" "$BUILD_RESULT"
+            check_required_job 'GitHub Pages publication' "$PAGES_REQUIRED" "$PAGES_RESULT"
+            check_required_job 'Launchpad PPA upload' "$PPA_REQUIRED" "$PPA_RESULT"
           fi
           exit "$failed"

@@ -19,7 +19,10 @@ jobs:
       - name: Install ShellCheck
         run: sudo apt-get update -qq && sudo apt-get install -y shellcheck
       - name: Check shell syntax
-        run: bash -n scripts/*.sh
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script" || exit 1
+          done
       - name: ShellCheck
         run: shellcheck scripts/*.sh
       - name: Python tests

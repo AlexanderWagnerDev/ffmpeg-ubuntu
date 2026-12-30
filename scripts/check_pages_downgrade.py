@@ -60,7 +60,7 @@ def main() -> None:
     safe, downgrades = deployment_is_safe(args.site)
     print("Pages deployment allowed" if safe else "Pages deployment skipped: downgrade")
     for reason in downgrades:
-        print(f"::warning::{reason}")
+        print(f"::error::{reason}")
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"deploy={'true' if safe else 'false'}\n")
@@ -73,6 +73,8 @@ def main() -> None:
             )
             for reason in downgrades:
                 summary.write(f"- {reason}\n")
+    if not safe:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

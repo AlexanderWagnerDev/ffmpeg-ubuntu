@@ -1,6 +1,7 @@
 """Check that publishing cannot downgrade any Pages APT architecture or suite."""
 
 import gzip
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from check_pages_downgrade import ARCHES, candidate_version, deployment_is_safe
+from check_pages_downgrade import ARCHES, candidate_version, deployment_is_safe, main
 from needs_release import SERIES
 
 
@@ -54,6 +55,21 @@ class PagesDowngradeTests(unittest.TestCase):
         self.assertFalse(allowed)
         self.assertEqual(len(reasons), 1)
         self.assertIn("resolute/arm64", reasons[0])
+
+    def test_blocked_deployment_returns_failure_and_records_decision(self):
+        output = self.site / "output"
+        summary = self.site / "summary"
+        with (
+            patch("check_pages_downgrade.deployment_is_safe",
+                  return_value=(False, ["noble/amd64: candidate older"])),
+            patch.object(sys, "argv", ["check_pages_downgrade.py", "--site", str(self.site)]),
+            patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}),
+        ):
+            with self.assertRaises(SystemExit) as exc:
+                main()
+        self.assertEqual(exc.exception.code, 1)
+        self.assertEqual(output.read_text(), "deploy=false\n")
+        self.assertIn("candidate older", summary.read_text())
 
     def test_missing_candidate_fails_closed(self):
         index = self.site / "dists/noble/main/binary-amd64/Packages.gz"

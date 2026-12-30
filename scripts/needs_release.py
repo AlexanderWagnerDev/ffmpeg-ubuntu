@@ -8,10 +8,12 @@ import os
 import re
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from urllib.parse import urlparse
 
-from check_launchpad import fetch_sources
+from check_launchpad import fetch_sources, relevant_source_history
 from architectures import SERIES, eligible_arches
-from package_version import SOURCE_VERSION_RE, ubuntu_version
+from package_version import ubuntu_version, legacy_migration_allowed
+from release_metadata import FIELD, fingerprint as validate_fingerprint, source_metadata
 from ppa_health import active_source, binary_health, enabled_arches, OWNER, ARCHIVE
 from release_plan import compare_versions, newest
 from latest_release import version_tuple
@@ -35,11 +37,10 @@ def publication_needs_update(
     if newest_upstream > version_tuple(latest) or series is None:
         return False
 
-    # Migrate already-published releases from +ubuntuXX.XX~ppaN to
-    # +zppaN~codename automatically, even if the upstream FFmpeg version is unchanged.
+    # Migrate legacy package names even if FFmpeg itself is unchanged.
     if series not in SERIES:
         raise ValueError(f"Unsupported Ubuntu release: {series}")
-    suffix = re.compile(rf"\+zppa[1-9][0-9]*(?:\+u[a-f0-9]{{12}})?~{re.escape(series)}$")
+    suffix = re.compile(rf"\+r[1-9][0-9]*~{re.escape(series)}$")
     return not any(
         upstream == latest and suffix.search(version)
         for version, upstream in known
@@ -48,7 +49,7 @@ def publication_needs_update(
 
 
 
-def get_pages_versions(series: str, arch: str = "amd64") -> list[str]:
+def get_pages_records(series: str, arch: str = "amd64") -> list[dict]:
     if series not in SERIES:
         raise ValueError(f"Unsupported Ubuntu release: {series}")
     if arch not in ("amd64", "arm64"):
@@ -74,53 +75,75 @@ def get_pages_versions(series: str, arch: str = "amd64") -> list[str]:
             if ": " in line and not line[0].isspace()
         )
         if fields.get("Package") == "ffmpeg" and "Version" in fields:
-            result.append(fields["Version"])
+            result.append(fields)
     return result
 
 
-def ordering_base(base: str, versions: dict) -> str:
-    """Retain a legacy ordering anchor only while Debian has not overtaken it.
+def get_pages_versions(series: str, arch: str = "amd64") -> list[str]:
+    return [record["Version"] for record in get_pages_records(series, arch)]
 
-    Legacy dot generations can sort above later Debian point revisions.
-    Strip the suite from those versions to create a one-time migration anchor.
-    Subsequent +zppa generations retain that anchor until Debian moves past it.
-    """
-    parsed = SOURCE_VERSION_RE.fullmatch(base)
-    if not parsed:
-        raise ValueError(f"Invalid source base: {base}")
-    anchors = [base]
-    for series, values in versions.items():
-        for version in values:
-            current = re.fullmatch(
-                rf"(.+)\+zppa[1-9][0-9]*(?:\+u[a-f0-9]{{12}})?~{re.escape(series)}", version)
-            legacy = re.fullmatch(
-                rf"(.+\.[1-9][0-9]*(?:\+u[a-f0-9]{{12}})?)~{re.escape(series)}", version)
-            match = current or legacy
-            if not match:
-                continue
-            anchor = match.group(1)
-            parts = SOURCE_VERSION_RE.fullmatch(anchor)
-            if parts and all(parts.group(key) == parsed.group(key)
-                             for key in ("epoch", "upstream")):
-                anchors.append(anchor)
-    return newest(anchors)
+
+def revision_pattern(base, series):
+    return re.compile(rf"^{re.escape(base)}\+r([1-9][0-9]*)~{re.escape(series)}$")
+
+
+def source_fingerprint(record):
+    """Read the exact uploaded .dsc, not the current archive's Sources index."""
+    link = record["self_link"]
+    parsed = urlparse(link)
+    if parsed.scheme != "https" or parsed.netloc != "api.launchpad.net" or parsed.query:
+        raise ValueError("Unexpected Launchpad source API link")
+    headers = {"User-Agent": "ffmpeg-ubuntu-updates/1.0"}
+    with urlopen(Request(link + "?ws.op=sourceFileUrls", headers=headers), timeout=30) as response:
+        urls = json.load(response)
+    if not isinstance(urls, list):
+        raise ValueError("Unexpected sourceFileUrls response")
+    dscs = [url for url in urls if isinstance(url, str) and urlparse(url).path.endswith(".dsc")]
+    if len(dscs) != 1:
+        raise ValueError("Expected exactly one Launchpad source .dsc")
+    url = dscs[0]
+    allowed = {"launchpad.net", "launchpadlibrarian.net", "ppa.launchpadcontent.net"}
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.netloc not in allowed:
+        raise ValueError("Unexpected Launchpad .dsc URL")
+    with urlopen(Request(url, headers=headers), timeout=30) as response:
+        final = urlparse(response.geturl())
+        if final.scheme != "https" or final.netloc not in allowed:
+            raise ValueError("Unexpected Launchpad .dsc redirect")
+        data = response.read(524289)
+    if len(data) > 524288:
+        raise ValueError("Launchpad .dsc exceeds size limit")
+    return source_metadata(data.decode("utf-8"), record["source_package_version"])
+
+
+def latest_source_fingerprints(base, series, records):
+    pattern = revision_pattern(base, series)
+    candidates = [s for s in records if pattern.fullmatch(s["source_package_version"])]
+    if not candidates:
+        return {}
+    version = newest([s["source_package_version"] for s in candidates])
+    same = [s for s in candidates if s["source_package_version"] == version]
+    # Prefer the live record over removed copies of the same version.
+    record = next((s for s in same if s.get("status") in {"Published", "Pending"}), None)
+    if record is None:
+        # Removed sources may no longer have downloadable .dsc files.
+        # Keep their revision reserved, but allocate a fresh generation.
+        return {}
+    return {version: source_fingerprint(record)}
 
 
 def select_channel_revision(base: str, requested: int, fingerprint: str,
-                            versions: dict, *, recovery: bool = False) -> tuple[int, int]:
-    """Reuse a fingerprint's generation; allocate a higher one only on a change.
-
-    A digest identifies inputs, not version ordering. Numeric revisions preserve
-    monotonic upgrades even when the new digest sorts below the previous digest.
-    Historical PPA versions participate so failed or removed uploads are not reused.
-    """
+                            versions: dict, *, recovery: bool = False,
+                            fingerprints=None) -> tuple[int, int]:
+    """Reuse the highest generation only when its package metadata agrees."""
     seen = []
+    fingerprints = fingerprints or {}
     for series, values in versions.items():
-        pattern = re.compile(rf"^{re.escape(base)}\+zppa([1-9][0-9]*)(?:\+u([a-f0-9]{{12}}))?~{re.escape(series)}$")
+        pattern = revision_pattern(base, series)
         for version in values:
             match = pattern.fullmatch(version)
             if match:
-                seen.append((int(match.group(1)), match.group(2) or ""))
+                seen.append((int(match.group(1)), fingerprints.get(version, "")))
     highest = max((rev for rev, _ in seen), default=0)
     if highest and any(rev == highest and digest != fingerprint for rev, digest in seen):
         # Allocate the next even revision, reserving its successor for recovery.
@@ -143,7 +166,10 @@ def pages_decision(base: str, revision: int | dict, fingerprint: str = "", index
         candidate = ubuntu_version(base, series, revision[series] if isinstance(revision, dict) else revision, fingerprint)
         for arch in ("amd64", "arm64"):
             versions = indexes[series, arch] if indexes is not None else get_pages_versions(series, arch)
-            current = newest(versions)
+            legacy = [v for v in versions if legacy_migration_allowed(candidate, v)]
+            if legacy:
+                print(f"::warning::Pages {series}/{arch}: replacing legacy package name; installed clients may need an explicit downgrade")
+            current = newest([v for v in versions if v not in legacy])
             changed = current is None or compare_versions(current, candidate) < 0
             print(f"pages/{series}/{arch}: {current or 'none'}; candidate {candidate}: {changed}")
             needed |= changed
@@ -157,7 +183,10 @@ def pages_decision(base: str, revision: int | dict, fingerprint: str = "", index
 def ppa_suite_decision(candidate: str, repair: str, sources: list[dict], arches: set[str]):
     """Return (update, repair_required, healthy), avoiding reused source versions."""
     active = active_source(sources)
-    history = newest([s["source_package_version"] for s in sources])
+    history = newest([s["source_package_version"] for s in relevant_source_history(candidate, sources)])
+    if active and legacy_migration_allowed(candidate, active["source_package_version"]) and compare_versions(active["source_package_version"], candidate) > 0:
+        print("::error::Delete the active legacy source in Launchpad before publishing +r")
+        return False, False, False
     if active is None or compare_versions(active["source_package_version"], candidate) < 0:
         if history is None or compare_versions(candidate, history) > 0:
             return True, False, True
@@ -229,21 +258,34 @@ def main() -> None:
     targets, recoveries, healthy = [], [], True
     enabled = set()
     if args.channel == "pages":
-        indexes = {(series, arch): get_pages_versions(series, arch)
+        records = {(series, arch): get_pages_records(series, arch)
                    for series in SERIES for arch in ("amd64", "arm64")}
+        indexes = {key: [record["Version"] for record in entries]
+                   for key, entries in records.items()}
+        fingerprints = {}
+        for (series, _), entries in records.items():
+            for record in entries:
+                version = record["Version"]
+                if not revision_pattern(args.base, series).fullmatch(version):
+                    continue
+                token = validate_fingerprint(record.get(FIELD, ""))
+                if version in fingerprints and fingerprints[version] != token:
+                    raise ValueError("Pages architectures disagree on package fingerprint")
+                fingerprints[version] = token
         versions = {series: [v for arch in ("amd64", "arm64") for v in indexes[series, arch]]
                     for series in SERIES}
-        base = ordering_base(args.base, versions)
+        base = args.base
         revisions = {series: select_channel_revision(base, args.revision, args.fingerprint,
-                     {series: values})[0] for series, values in versions.items()}
+                     {series: values}, fingerprints=fingerprints)[0] for series, values in versions.items()}
         needed = pages_decision(base, revisions, args.fingerprint, indexes)
     else:
         records = {series: fetch_sources(OWNER, ARCHIVE, series) for series in SERIES}
         versions = {series: [s["source_package_version"] for s in entries]
                     for series, entries in records.items()}
-        base = ordering_base(args.base, versions)
+        base = args.base
         generations = {series: select_channel_revision(base, args.revision, args.fingerprint,
-                       {series: values}, recovery=True) for series, values in versions.items()}
+                       {series: values}, recovery=True,
+                       fingerprints=latest_source_fingerprints(base, series, records[series])) for series, values in versions.items()}
         enabled = enabled_arches()
         targets, recoveries, revisions, healthy = ppa_decision(base, generations, args.fingerprint, records, enabled)
         needed = bool(targets)

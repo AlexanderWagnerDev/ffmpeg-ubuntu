@@ -24,6 +24,7 @@ shopt -s nullglob
 for suite in "${SERIES[@]}"; do
   mkdir -p "$SITE/pool/$suite/main/f/ffmpeg"
   target_version=""
+  target_fingerprint=""
   ffmpeg_count=0
   for arch in "${ARCHES[@]}"; do
     INPUT="$INPUT_DIR/ffmpeg-bin-$suite-$arch"
@@ -48,6 +49,11 @@ for suite in "${SERIES[@]}"; do
           echo "$suite has inconsistent versions: $target_version vs $version" >&2
           exit 1
         fi
+        token="$(dpkg-deb -f "$deb" Ffmpeg-Input-Fingerprint)"
+        if [[ ! "$token" =~ ^[a-f0-9]{12}$ || ( -n "$target_fingerprint" && "$target_fingerprint" != "$token" ) ]]; then
+          echo "Missing or inconsistent FFmpeg input fingerprint: $deb" >&2; exit 1
+        fi
+        target_fingerprint="$token"
         target_version="$version"
         ffmpeg_count=$((ffmpeg_count + 1))
       fi
@@ -79,6 +85,9 @@ for suite in "${SERIES[@]}"; do
     (cd "$SITE" && dpkg-scanpackages --arch "$arch" "pool/$suite" /dev/null) > "$index"
     grep -q '^Package: ffmpeg$' "$index" || {
       echo "No ffmpeg package in $suite/$arch package index" >&2; exit 1;
+    }
+    grep -Fxq "Ffmpeg-Input-Fingerprint: $target_fingerprint" "$index" || {
+      echo "Fingerprint absent from $suite/$arch index" >&2; exit 1;
     }
     gzip -n -9 -c "$index" > "$index.gz"
   done

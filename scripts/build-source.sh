@@ -62,8 +62,7 @@ if dpkg --compare-versions "$DEBIAN_UPSTREAM" gt "$UPSTREAM_RELEASE"; then
 fi
 PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import package_base; import sys; print(package_base(*sys.argv[1:]))' "$DEBIAN_VERSION" "$UPSTREAM_RELEASE")"
 if [[ -n "${PACKAGE_ORDERING_BASE:-}" ]]; then
-  # The release check may keep an older dot-generation ordering anchor.
-  # Never permit that anchor to change the epoch/upstream or lower the base.
+  # Validate the release plan against the actual Debian donor base.
   PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import validate_ordering_base; import sys; print(validate_ordering_base(*sys.argv[1:]))' "$PACKAGE_BASE" "$PACKAGE_ORDERING_BASE")"
 fi
 if dpkg --compare-versions "$UPSTREAM_RELEASE" gt "$DEBIAN_UPSTREAM"; then
@@ -75,6 +74,9 @@ NEW_VERSION="$(python3 "$ROOT/scripts/package_version.py" "$DEBIAN_VERSION" "$SE
 # Select the compatibility level from the TARGET Ubuntu suite (not the CI
 # runner): Noble/Resolute provide debhelper 13, Stonking provides debhelper 14.
 python3 "$ROOT/scripts/patch_ubuntu_control.py" "$SOURCE_DIR/debian/control" "$SERIES"
+if [[ -n "${UBUNTU_FINGERPRINT:-}" ]]; then
+  python3 "$ROOT/scripts/release_metadata.py" write "$SOURCE_DIR/debian/control" "$UBUNTU_FINGERPRINT"
+fi
 # Ubuntu 24.04 ships libplacebo 6; FFmpeg 9.1+ needs libplacebo >= 7.351.
 # This integration is optional: disable only that feature on Noble.
 if [[ "$SERIES" == noble ]]; then
@@ -134,6 +136,9 @@ if [[ ! -f "$ubuntu_dsc" || ! -f "$ubuntu_changes" ||
       "${#ubuntu_delta[@]}" -ne 1 || "${#orig_archive[@]}" -lt 1 ]]; then
   echo "Missing expected Ubuntu source package artifacts" >&2
   exit 1
+fi
+if [[ -n "${UBUNTU_FINGERPRINT:-}" ]]; then
+  python3 "$ROOT/scripts/release_metadata.py" verify-source "$ubuntu_dsc" "$UBUNTU_FINGERPRINT" --version "$NEW_VERSION"
 fi
 artifacts=("$ubuntu_dsc" "$ubuntu_changes" "${ubuntu_delta[@]}" "${orig_archive[@]}")
 ubuntu_buildinfo="$WORK/ffmpeg_${VERSION_NO_EPOCH}_source.buildinfo"

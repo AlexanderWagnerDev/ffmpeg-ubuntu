@@ -14,6 +14,8 @@ import subprocess
 from urllib.parse import urlencode, urlparse, urljoin
 from urllib.request import Request, urlopen
 
+from package_version import legacy_migration_allowed
+
 BASE = "https://api.launchpad.net/devel"
 SAFE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 REMOVED_SOURCE_STATUSES = frozenset({"Deleted", "Obsolete"})
@@ -99,6 +101,18 @@ def fetch_versions(
     ]
 
 
+def relevant_source_history(candidate: str, sources: list[dict]) -> list[dict]:
+    """Ignore only inactive legacy names when replacing them with +r at an equal or newer source base.
+
+    All modern versions, exact duplicates, active legacy versions and newer
+    source bases continue to participate in duplicate/downgrade checks.
+    """
+    return [s for s in sources if not (
+        s.get("status") in {"Deleted", "Obsolete", "Superseded"}
+        and legacy_migration_allowed(candidate, s["source_package_version"])
+    )]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--owner", required=True)
@@ -109,7 +123,8 @@ def main() -> None:
     version, suite = read_changes(args.changes)
     if suite != args.series:
         parser.error(f"Suite mismatch: {suite} vs {args.series}")
-    published = fetch_versions(args.owner, args.archive, args.series)
+    published = [s["source_package_version"] for s in relevant_source_history(
+        version, fetch_sources(args.owner, args.archive, args.series))]
     conflicts = [v for v in published if greater_or_equal(v, version)]
     publish = not conflicts
     if conflicts:

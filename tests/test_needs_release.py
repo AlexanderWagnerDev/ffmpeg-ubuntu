@@ -18,12 +18,14 @@ class PublicationTests(unittest.TestCase):
     def test_old_suffix_triggers_one_time_migration(self):
         old = ["7:9.0.2-6+ubuntu26.04~ppa1"]
         self.assertTrue(publication_needs_update("9.0.2", old, "resolute"))
+        self.assertTrue(publication_needs_update("9.0.2",
+            ["7:9.0.2-6+zppa1+uaaaaaaaaaaaa~resolute"], "resolute"))
         self.assertFalse(publication_needs_update(
-            "9.0.2", ["7:9.0.2-6+zppa1~resolute"], "resolute"
+            "9.0.2", ["7:9.0.2-6+r1~resolute"], "resolute"
         ))
         self.assertFalse(publication_needs_update(
             "9.0.2",
-            ["7:9.0.2-6+ubuntu26.04~ppa1", "7:9.0.2-6+zppa1~resolute"],
+            ["7:9.0.2-6+ubuntu26.04~ppa1", "7:9.0.2-6+r1~resolute"],
             "resolute",
         ))
 
@@ -35,7 +37,7 @@ class PublicationTests(unittest.TestCase):
     def test_release_check_validates_target_suite(self):
         with self.assertRaises(ValueError):
             publication_needs_update(
-                "9.0.2", ["7:9.0.2-6+zppa1~resolute"], "oracular"
+                "9.0.2", ["7:9.0.2-6+r1~resolute"], "oracular"
             )
 
     def test_first_publication(self):

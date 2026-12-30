@@ -9,7 +9,7 @@ from urllib.error import URLError
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from ubuntu_watch import fingerprint, published_source, scan, apt_snapshot, source_records, SERIES, COMPONENTS
 from ubuntu_security_watch import recent_advisories
-from needs_release import select_channel_revision, ordering_base, ppa_decision
+from needs_release import select_channel_revision, ppa_decision
 from combine_release import combine
 from package_version import ubuntu_version
 from release_plan import compare_versions
@@ -60,46 +60,46 @@ class UbuntuWatchTests(unittest.TestCase):
     def test_revision_marker_and_upgrade_generation(self):
         base, old, new = "7:9.1-3", "aaaaaaaaaaaa", "000000000000"
         versions = {"noble": [ubuntu_version(base, "noble", 400, old)]}
-        rev, repair = select_channel_revision(base, 30, new, versions, recovery=True)
+        rev, repair = select_channel_revision(base, 30, new, versions, recovery=True, fingerprints={versions["noble"][0]: old})
         self.assertEqual((rev, repair), (402, 403))
         self.assertEqual(ubuntu_version(base, "noble", rev, new),
-                         "7:9.1-3+zppa402+u000000000000~noble")
+                         "7:9.1-3+r402~noble")
 
     @unittest.skipUnless(shutil.which("dpkg"), "requires actual Debian version comparator")
     def test_fingerprint_upgrade_order(self):
         before = ubuntu_version("7:9.1-3", "noble", 400, "ffffffffffff")
         after = ubuntu_version("7:9.1-3", "noble", 402, "000000000000")
         self.assertGreater(compare_versions(after, before), 0)
-        self.assertGreater(compare_versions("7:9.1-4.1~noble", after), 0)
+        self.assertGreater(compare_versions(ubuntu_version("7:9.1-4.1", "noble", 2), after), 0)
 
     def test_same_fingerprint_no_new_generation(self):
         base, token = "7:9.1-3", "aaaaaaaaaaaa"
         versions = {"noble": [ubuntu_version(base, "noble", 402, token),
                               ubuntu_version(base, "noble", 403, token)]}
-        self.assertEqual(select_channel_revision(base, 30, token, versions, recovery=True),
+        self.assertEqual(select_channel_revision(base, 30, token, versions, recovery=True, fingerprints=dict.fromkeys(versions["noble"], token)),
                          (402, 403))
-        self.assertEqual(select_channel_revision(base, 30, token, versions), (403, 403))
+        self.assertEqual(select_channel_revision(base, 30, token, versions, fingerprints=dict.fromkeys(versions["noble"], token)), (403, 403))
 
     def test_partially_published_fingerprint_reuses_generation(self):
         base, token = "7:9.1-3", "aaaaaaaaaaaa"
         versions = {"noble": [ubuntu_version(base, "noble", 402, token)],
                     "resolute": [ubuntu_version(base, "resolute", 400, "000000000000")]}
-        self.assertEqual(select_channel_revision(base, 30, token, versions), (402, 403))
+        self.assertEqual(select_channel_revision(base, 30, token, versions, fingerprints={versions["noble"][0]: token, versions["resolute"][0]: "000000000000"}), (402, 403))
 
     def test_legacy_revision_migration(self):
         base = "7:9.1-3"
         legacy = "7:9.1-3.400~noble"
         token = "aaaaaaaaaaaa"
-        anchor = ordering_base(base, {"noble": [legacy]})
-        self.assertEqual(anchor, "7:9.1-3.400")
-        published = ubuntu_version(anchor, "noble", 30, token)
-        self.assertGreater(compare_versions(published, legacy), 0)
-        self.assertEqual(ordering_base("7:9.1-3.1", {"noble": [published]}), anchor)
-        self.assertEqual(ordering_base("7:9.1-4", {"noble": [published]}), "7:9.1-4")
-        self.assertEqual(select_channel_revision(anchor, 30, token,
-                         {"noble": [published]}, recovery=True), (30, 31))
-        self.assertEqual(select_channel_revision(anchor, 30, "bbbbbbbbbbbb",
-                         {"noble": [published]}, recovery=True), (32, 33))
+        published = ubuntu_version(base, "noble", 30, token)
+        self.assertLess(compare_versions(published, legacy), 0)
+        self.assertEqual(select_channel_revision(base, 30, token,
+                         {"noble": [legacy]}, recovery=True), (30, 31))
+        self.assertEqual(select_channel_revision(base, 30, token,
+                         {"noble": [published]}, recovery=True,
+                         fingerprints={published: token}), (30, 31))
+        self.assertEqual(select_channel_revision(base, 30, "bbbbbbbbbbbb",
+                         {"noble": [published]}, recovery=True,
+                         fingerprints={published: token}), (32, 33))
 
     def test_odd_manual_minimum_reserves_recovery(self):
         base, token = "7:9.1-3", "aaaaaaaaaaaa"
@@ -107,7 +107,7 @@ class UbuntuWatchTests(unittest.TestCase):
                          (102, 103))
         self.assertEqual(select_channel_revision(base, 101, token,
                          {"noble": [ubuntu_version(base, "noble", 103, token)]},
-                         recovery=True), (102, 103))
+                         recovery=True, fingerprints={ubuntu_version(base, "noble", 103): token}), (102, 103))
 
     @patch("needs_release.enabled_arches", return_value={"amd64", "arm64"})
     @patch("needs_release.binary_health", side_effect=[("failed", []), ("healthy", [])])

@@ -13,16 +13,16 @@ class PackageVersionTests(unittest.TestCase):
     def test_resolute_version(self):
         self.assertEqual(
             MODULE.ubuntu_version("7:9.0.2-6", "resolute", 1),
-            "7:9.0.2-6+zppa1~resolute",
+            "7:9.0.2-6+r1~resolute",
         )
 
     def test_supported_series(self):
         self.assertEqual(MODULE.ubuntu_version("7:9.0.2-6", "noble", 3),
-                         "7:9.0.2-6+zppa3~noble")
+                         "7:9.0.2-6+r3~noble")
         self.assertEqual(MODULE.ubuntu_version("7:9.0.2-6", "resolute", 2),
-                         "7:9.0.2-6+zppa2~resolute")
+                         "7:9.0.2-6+r2~resolute")
         self.assertEqual(MODULE.ubuntu_version("7:9.0.2-6", "stonking", 3),
-                         "7:9.0.2-6+zppa3~stonking")
+                         "7:9.0.2-6+r3~stonking")
         with self.assertRaises(ValueError):
             MODULE.ubuntu_version("7:9.0.2-6", "jammy", 1)
 
@@ -34,9 +34,9 @@ class PackageVersionTests(unittest.TestCase):
 
     def test_future_major(self):
         self.assertEqual(MODULE.ubuntu_version("7:10.0-1", "resolute", 2),
-                         "7:10.0-1+zppa2~resolute")
+                         "7:10.0-1+r2~resolute")
 
-    def test_versions_upgrade_from_old_ubuntu_suffix(self):
+    def test_legacy_ubuntu_suffix_migration(self):
         for series, previous in (
             ("noble", "7:9.0.2-6+ubuntu24.04~ppa1"),
             ("resolute", "7:9.0.2-6+ubuntu26.04~ppa1"),
@@ -44,9 +44,10 @@ class PackageVersionTests(unittest.TestCase):
         ):
             with self.subTest(series=series):
                 current = MODULE.ubuntu_version("7:9.0.2-6", series, 1)
+                self.assertTrue(MODULE.legacy_migration_allowed(current, previous))
                 self.assertEqual(
                     subprocess.run(
-                        ["dpkg", "--compare-versions", current, "gt", previous],
+                        ["dpkg", "--compare-versions", current, "lt", previous],
                         check=False,
                     ).returncode,
                     0,
@@ -64,11 +65,24 @@ class PackageVersionTests(unittest.TestCase):
         )
         self.assertEqual(
             subprocess.run(
-                ["dpkg", "--compare-versions", "7:9.0.2-7", "gt", after],
+                ["dpkg", "--compare-versions", MODULE.ubuntu_version("7:9.0.2-7", "resolute", 1), "gt", after],
                 check=False,
             ).returncode,
             0,
         )
+
+    def test_legacy_migration_preserves_epoch_and_base(self):
+        old = "7:9.1-3+zppa999+uffffffffffff~resolute"
+        new = MODULE.ubuntu_version("7:9.1-3", "resolute", 110, "aaaaaaaaaaaa")
+        self.assertEqual(new, "7:9.1-3+r110~resolute")
+        self.assertTrue(MODULE.legacy_migration_allowed(new, old))
+        self.assertFalse(MODULE.legacy_migration_allowed(new, "7:9.1-4+zppa1~resolute"))
+        self.assertFalse(MODULE.legacy_migration_allowed(new, "7:9.1-3+r111~resolute"))
+        self.assertEqual(subprocess.run(
+            ["dpkg", "--compare-versions", new, "lt", old], check=False
+        ).returncode, 0)
+        self.assertEqual(MODULE.ubuntu_version("8:10.0-1", "resolute", 2),
+                         "8:10.0-1+r2~resolute")
 
     def test_point_revision_beats_any_previous_generation(self):
         old = MODULE.ubuntu_version("7:9.1-3", "noble", 106, "ffffffffffff")

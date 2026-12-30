@@ -53,27 +53,41 @@ class ReleasePlanTests(unittest.TestCase):
     def test_missing_arm64_triggers_update(self, versions):
         versions.side_effect = lambda series, arch: (
             [] if series == "noble" and arch == "arm64"
-            else [f"7:9.1-3+zppa10~{series}"])
+            else [f"7:9.1-3+r10~{series}"])
         self.assertTrue(pages_decision("7:9.1-3", 10))
         self.assertEqual(versions.call_count, 6)
 
     @patch("needs_release.get_pages_versions")
     def test_same_candidate_no_rebuild(self, versions):
-        versions.side_effect = lambda series, arch: [f"7:9.1-3+zppa10~{series}"]
+        versions.side_effect = lambda series, arch: [f"7:9.1-3+r10~{series}"]
         self.assertFalse(pages_decision("7:9.1-3", 10))
         self.assertTrue(pages_decision("7:9.1-3", 12))
 
+    def test_deleted_legacy_source_does_not_block_new_name(self):
+        candidate = "7:9.1-3+r110~noble"
+        repair = "7:9.1-3+r111~noble"
+        legacy = {"source_package_version": "7:9.1-3+zppa110+uaaaaaaaaaaaa~noble",
+                  "status": "Deleted"}
+        self.assertEqual(ppa_suite_decision(candidate, repair, [legacy], {"amd64"}), (True, False, True))
+        legacy["status"] = "Published"
+        self.assertEqual(ppa_suite_decision(candidate, repair, [legacy], {"amd64"}), (False, False, False))
+
+    def test_pages_legacy_name_triggers_update(self):
+        indexes = {(series, arch): [f"7:9.1-3+zppa110+uaaaaaaaaaaaa~{series}"]
+                   for series in ("noble", "resolute", "stonking") for arch in ("amd64", "arm64")}
+        self.assertTrue(pages_decision("7:9.1-3", 110, indexes=indexes))
+
     def test_historical_version_is_not_active_or_reusable(self):
-        candidate = "7:9.1-3+zppa10~noble"
-        repair = "7:9.1-3+zppa11~noble"
+        candidate = "7:9.1-3+r10~noble"
+        repair = "7:9.1-3+r11~noble"
         self.assertEqual(ppa_suite_decision(candidate, repair, [
             {"source_package_version": candidate, "status": "Superseded"}
         ], {"amd64"}), (True, True, True))
 
     @patch("needs_release.binary_health", return_value=("failed", ["arm64 failed"]))
     def test_failed_ppa_build_only_one_recovery(self, health):
-        candidate = "7:9.1-3+zppa10~noble"
-        repair = "7:9.1-3+zppa11~noble"
+        candidate = "7:9.1-3+r10~noble"
+        repair = "7:9.1-3+r11~noble"
         self.assertEqual(ppa_suite_decision(candidate, repair, [
             {"source_package_version": candidate, "status": "Published"}
         ], {"arm64"}), (True, True, True))
@@ -83,18 +97,18 @@ class ReleasePlanTests(unittest.TestCase):
 
     @patch("needs_release.binary_health", return_value=("pending", ["arm64 building"]))
     def test_pending_never_reuploads(self, health):
-        candidate = "7:9.1-3+zppa10~noble"
-        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+zppa11~noble", [
+        candidate = "7:9.1-3+r10~noble"
+        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+r11~noble", [
             {"source_package_version": candidate, "status": "Pending"}
         ], {"arm64"}), (False, False, True))
 
     @patch("needs_release.binary_health", return_value=("pending_failed", ["amd64 failed", "arm64 building"]))
     def test_mixed_failed_pending_build_defers_recovery(self, health):
-        candidate = "7:9.1-3+zppa10~noble"
-        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+zppa11~noble", [
+        candidate = "7:9.1-3+r10~noble"
+        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+r11~noble", [
             {"source_package_version": candidate, "status": "Published"}
         ], {"amd64", "arm64"}), (False, False, False))
         health.return_value = ("failed", ["amd64 failed"])
-        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+zppa11~noble", [
+        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+r11~noble", [
             {"source_package_version": candidate, "status": "Published"}
         ], {"amd64", "arm64"}), (True, True, True))

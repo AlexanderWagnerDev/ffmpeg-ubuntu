@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 
 from needs_release import SERIES, get_pages_versions
+from package_version import legacy_migration_allowed
 
 ARCHES = ("amd64", "arm64")
 
@@ -46,6 +47,9 @@ def deployment_is_safe(site: Path) -> tuple[bool, list[str]]:
             candidate = candidate_version(site, series, arch)
             published_versions = get_pages_versions(series, arch)
             for published in published_versions:
+                if is_older(candidate, published) and legacy_migration_allowed(candidate, published):
+                    print(f"::warning::{series}/{arch}: intentional legacy package-name migration to +r; installed clients may need a downgrade")
+                    continue
                 if is_older(candidate, published):
                     downgrades.append(
                         f"{series}/{arch}: candidate {candidate} < published {published}"

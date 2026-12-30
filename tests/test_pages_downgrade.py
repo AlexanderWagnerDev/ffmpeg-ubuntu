@@ -45,6 +45,18 @@ class PagesDowngradeTests(unittest.TestCase):
         self.assertTrue(allowed)
         self.assertEqual(reasons, [])
 
+    def test_intentional_legacy_migration_only(self):
+        for series in SERIES:
+            for arch in ARCHES:
+                target = self.site / "dists" / series / "main" / f"binary-{arch}" / "Packages.gz"
+                target.write_bytes(gzip.compress(f"Package: ffmpeg\nVersion: 7:9.0.2-6+r110~{series}\n".encode()))
+        with patch("check_pages_downgrade.get_pages_versions",
+                   side_effect=lambda series, arch: [f"7:9.0.2-6+zppa999~{series}"]):
+            self.assertTrue(deployment_is_safe(self.site)[0])
+        with patch("check_pages_downgrade.get_pages_versions",
+                   side_effect=lambda series, arch: [f"7:9.0.2-7+zppa999~{series}"]):
+            self.assertFalse(deployment_is_safe(self.site)[0])
+
     def test_one_older_arm64_package_blocks_entire_deployment(self):
         def current(series, arch):
             if series == "resolute" and arch == "arm64":

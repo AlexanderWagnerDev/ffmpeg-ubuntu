@@ -3,8 +3,28 @@ name: Build validated FFmpeg release packages
 on:
   workflow_call:
     inputs:
-      revision:
-        description: Positive package revision
+      ubuntu_sources:
+        description: Observed Ubuntu FFmpeg source versions by suite
+        required: true
+        type: string
+      fingerprint:
+        description: Ubuntu archive and packaging input fingerprint
+        required: true
+        type: string
+      stable:
+        description: Exact official stable FFmpeg version
+        required: true
+        type: string
+      debian:
+        description: Exact Debian testing source version
+        required: true
+        type: string
+      base:
+        description: Upgrade-safe package ordering base
+        required: true
+        type: string
+      revisions:
+        description: JSON map of positive package revisions by Ubuntu suite
         required: true
         type: string
 
@@ -26,15 +46,22 @@ jobs:
           persist-credentials: false
       - name: Validate package revision
         env:
-          REVISION: ${{ inputs.revision || '1' }}
+          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
         run: |
           [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || exit 2
       - name: Configure signed Debian source repository
         run: sudo bash scripts/setup-build-env.sh
       - name: Build and validate FFmpeg source
         env:
-          REVISION: ${{ inputs.revision || '1' }}
+          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
+          FFMPEG_STABLE_VERSION: ${{ inputs.stable }}
+          DEBIAN_SOURCE_VERSION: ${{ inputs.debian }}
+          PACKAGE_ORDERING_BASE: ${{ inputs.base }}
+          UBUNTU_FINGERPRINT: ${{ inputs.fingerprint }}
+          UBUNTU_SOURCE_VERSIONS: ${{ inputs.ubuntu_sources }}
         run: |
+          test -n "$FFMPEG_STABLE_VERSION" && test -n "$DEBIAN_SOURCE_VERSION"
+          [[ "$UBUNTU_FINGERPRINT" =~ ^[a-f0-9]{12}$ ]]
           bash scripts/build-source.sh "${{ matrix.series }}" "$REVISION"
           bash scripts/verify-source.sh "${{ matrix.series }}"
       - name: Upload prepared source for native builds

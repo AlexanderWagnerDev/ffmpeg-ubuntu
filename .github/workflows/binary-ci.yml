@@ -12,6 +12,8 @@ on:
       - 'scripts/check-build-deps.sh'
       - 'scripts/setup-build-env.sh'
       - 'scripts/package_version.py'
+      - 'scripts/release_plan.py'
+      - 'scripts/ubuntu_watch.py'
       - '.github/workflows/binary-ci.yml'
   pull_request:
     paths:
@@ -24,6 +26,8 @@ on:
       - 'scripts/check-build-deps.sh'
       - 'scripts/setup-build-env.sh'
       - 'scripts/package_version.py'
+      - 'scripts/release_plan.py'
+      - 'scripts/ubuntu_watch.py'
       - '.github/workflows/binary-ci.yml'
   workflow_dispatch:
 

@@ -12,9 +12,16 @@ if [[ "$ID" != ubuntu ]]; then
   exit 2
 fi
 
+case "${1:-}" in
+  ""|--check-only) ;;
+  *) echo "Usage: $0 [--check-only]" >&2; exit 2 ;;
+esac
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  debian-archive-keyring devscripts debhelper dpkg-dev build-essential ca-certificates curl gnupg gpgv patch
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends debian-archive-keyring
+if [[ "${1:-}" != --check-only ]]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    devscripts debhelper dpkg-dev build-essential ca-certificates curl gnupg gpgv patch
+fi
 test -s /usr/share/keyrings/debian-archive-keyring.gpg
 
 # Import only *source* package metadata, never binary Debian repositories.

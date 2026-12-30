@@ -8,7 +8,7 @@ SERIES = {"noble": "24.04", "resolute": "26.04", "stonking": "26.10"}
 SOURCE_VERSION_RE = re.compile(r"^(?:(?P<epoch>[0-9]+):)?(?P<upstream>[0-9][A-Za-z0-9.+:~]*)-(?P<revision>[A-Za-z0-9.+~]+)$")
 
 
-def ubuntu_version(debian_version: str, series: str, revision: int) -> str:
+def ubuntu_version(debian_version: str, series: str, revision: int, fingerprint: str = "") -> str:
     if series not in SERIES:
         raise ValueError(f"Unsupported Ubuntu series: {series}")
     if revision < 1:
@@ -20,9 +20,12 @@ def ubuntu_version(debian_version: str, series: str, revision: int) -> str:
     if int(upstream.split(".", 1)[0]) < 9:
         raise ValueError(f"Unsupported FFmpeg release: {upstream}")
     # Keep the Ubuntu series visible without the verbose +ubuntuXX.XX~ppaN.
-    # A numeric packaging revision sorts above the previous +ubuntu... scheme
-    # and below the next upstream Debian packaging revision.
-    return f"{debian_version}.{revision}~{series}"
+    # +zppa sorts above the old +ubuntu suffix, but below a Debian point
+    # revision such as -3.1. A numeric suffix preserves generation ordering.
+    if fingerprint and not re.fullmatch(r"[a-f0-9]{12}", fingerprint):
+        raise ValueError("Invalid Ubuntu build-input fingerprint")
+    marker = f"+u{fingerprint}" if fingerprint else ""
+    return f"{debian_version}+zppa{revision}{marker}~{series}"
 
 
 def main() -> None:
@@ -30,9 +33,10 @@ def main() -> None:
     parser.add_argument("debian_version")
     parser.add_argument("series", choices=sorted(SERIES))
     parser.add_argument("revision", type=int)
+    parser.add_argument("--ubuntu-fingerprint", default="")
     args = parser.parse_args()
     try:
-        print(ubuntu_version(args.debian_version, args.series, args.revision))
+        print(ubuntu_version(args.debian_version, args.series, args.revision, args.ubuntu_fingerprint))
     except ValueError as exc:
         parser.error(str(exc))
 

@@ -35,7 +35,12 @@ cd "$WORK"
 # Start from the signed Debian source package and packaging files.
 # If upstream is newer, use the official FFmpeg-signed stable tarball.
 # Debian binary repositories are never added to Ubuntu.
-apt-get source ffmpeg
+if [[ -n "${DEBIAN_SOURCE_VERSION:-}" ]]; then
+  apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ffmpeg-debian-source.sources \
+    -o Dir::Etc::sourceparts=- source "ffmpeg=$DEBIAN_SOURCE_VERSION"
+else
+  apt-get source ffmpeg
+fi
 
 mapfile -t source_dirs < <(find "$WORK" -maxdepth 1 -mindepth 1 -type d -name 'ffmpeg-*' | sort)
 if [[ "${#source_dirs[@]}" -ne 1 ]]; then
@@ -44,22 +49,29 @@ if [[ "${#source_dirs[@]}" -ne 1 ]]; then
 fi
 SOURCE_DIR="${source_dirs[0]}"
 DEBIAN_VERSION="$(dpkg-parsechangelog --file "$SOURCE_DIR/debian/changelog" --show-field Version)"
-DEBIAN_EPOCH="${DEBIAN_VERSION%%:*}"
+if [[ -n "${DEBIAN_SOURCE_VERSION:-}" && "$DEBIAN_VERSION" != "$DEBIAN_SOURCE_VERSION" ]]; then
+  echo "Debian source version does not match release plan" >&2; exit 1
+fi
 DEBIAN_UPSTREAM="${DEBIAN_VERSION#*:}"
 DEBIAN_UPSTREAM="${DEBIAN_UPSTREAM%-*}"
-UPSTREAM_RELEASE="$(python3 "$ROOT/scripts/latest_release.py")"
+UPSTREAM_RELEASE="${FFMPEG_STABLE_VERSION:-$(python3 "$ROOT/scripts/latest_release.py")}"
 echo "Debian testing: $DEBIAN_UPSTREAM; upstream stable: $UPSTREAM_RELEASE"
 if dpkg --compare-versions "$DEBIAN_UPSTREAM" gt "$UPSTREAM_RELEASE"; then
   echo "Debian source is ahead of the latest official stable FFmpeg; refusing prerelease packaging" >&2
   exit 1
 fi
+PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import package_base; import sys; print(package_base(*sys.argv[1:]))' "$DEBIAN_VERSION" "$UPSTREAM_RELEASE")"
+if [[ -n "${PACKAGE_ORDERING_BASE:-}" ]]; then
+  # The release check may keep an older dot-generation ordering anchor.
+  # Never permit that anchor to change the epoch/upstream or lower the base.
+  PACKAGE_BASE="$(PYTHONPATH="$ROOT/scripts" python3 -c 'from release_plan import validate_ordering_base; import sys; print(validate_ordering_base(*sys.argv[1:]))' "$PACKAGE_BASE" "$PACKAGE_ORDERING_BASE")"
+fi
 if dpkg --compare-versions "$UPSTREAM_RELEASE" gt "$DEBIAN_UPSTREAM"; then
   bash "$ROOT/scripts/prepare-upstream.sh" "$WORK" "$SOURCE_DIR" "$UPSTREAM_RELEASE"
   SOURCE_DIR="$WORK/ffmpeg-$UPSTREAM_RELEASE"
-  # A revision of 0 keeps a later official Debian package revision newer.
-  DEBIAN_VERSION="$DEBIAN_EPOCH:$UPSTREAM_RELEASE-0"
 fi
-NEW_VERSION="$(python3 "$ROOT/scripts/package_version.py" "$DEBIAN_VERSION" "$SERIES" "$REVISION")"
+DEBIAN_VERSION="$PACKAGE_BASE"
+NEW_VERSION="$(python3 "$ROOT/scripts/package_version.py" "$DEBIAN_VERSION" "$SERIES" "$REVISION" --ubuntu-fingerprint "${UBUNTU_FINGERPRINT:-}")"
 # Select the compatibility level from the TARGET Ubuntu suite (not the CI
 # runner): Noble/Resolute provide debhelper 13, Stonking provides debhelper 14.
 python3 "$ROOT/scripts/patch_ubuntu_control.py" "$SOURCE_DIR/debian/control" "$SERIES"
@@ -81,8 +93,13 @@ fi
 export DEBFULLNAME="Alexander Wagner"
 export DEBEMAIL="info@alexanderwagnerdev.com"
 cd "$SOURCE_DIR"
+CHANGELOG_MESSAGE="Rebuild stable FFmpeg $UPSTREAM_RELEASE for Ubuntu $SERIES (revision $REVISION)."
+if [[ -n "${UBUNTU_FINGERPRINT:-}" ]]; then
+  UBUNTU_OBSERVED="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$UBUNTU_SOURCE_VERSIONS" "$SERIES")"
+  CHANGELOG_MESSAGE+=" Ubuntu input fingerprint $UBUNTU_FINGERPRINT; archive FFmpeg $UBUNTU_OBSERVED observed (Ubuntu-only patches require separate review)."
+fi
 dch --newversion "$NEW_VERSION" --distribution "$SERIES" --force-distribution \
-  "Rebuild stable FFmpeg $UPSTREAM_RELEASE for Ubuntu $SERIES (revision $REVISION)."
+  "$CHANGELOG_MESSAGE"
 # The source tree's upstream Changelog comes from the verified upstream tarball
 # or signed Debian source. Include the exact release's own notes in the PPA UI.
 python3 "$ROOT/scripts/ffmpeg_changelog.py" \

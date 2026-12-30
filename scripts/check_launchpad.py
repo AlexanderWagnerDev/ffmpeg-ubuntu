@@ -16,8 +16,6 @@ from urllib.request import Request, urlopen
 
 BASE = "https://api.launchpad.net/devel"
 SAFE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
-# Do not count removed records as currently available for release discovery.
-# Retain them in upload-conflict detection: Launchpad can reject reused versions.
 REMOVED_SOURCE_STATUSES = frozenset({"Deleted", "Obsolete"})
 
 
@@ -44,13 +42,42 @@ def greater_or_equal(current: str, candidate: str) -> bool:
     return result.returncode == 0
 
 
-def fetch_versions(
-    owner: str, archive: str, series: str, *, exclude_removed: bool = False
-) -> list[str]:
-    for label, value in (("owner", owner), ("archive", archive), ("series", series)):
+def fetch_json(url: str) -> dict:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.netloc != "api.launchpad.net":
+        raise RuntimeError(f"Unexpected Launchpad API URL: {url}")
+    req = Request(url, headers={"Accept": "application/json", "User-Agent": "ffmpeg-ubuntu-ppa/1.0"})
+    with urlopen(req, timeout=30) as resp:
+        body = json.load(resp)
+    if not isinstance(body, dict):
+        raise ValueError("Unexpected Launchpad API response")
+    return body
+
+
+def collection(page: str) -> list[dict]:
+    entries = []
+    for _ in range(30):
+        body = fetch_json(page)
+        if not isinstance(body.get("entries"), list):
+            raise ValueError("Unexpected Launchpad collection")
+        entries.extend(body["entries"])
+        next_page = body.get("next_collection_link")
+        if not next_page:
+            return entries
+        page = urljoin(page, next_page)
+    raise RuntimeError("Launchpad pagination limit exceeded")
+
+
+def archive_url(owner: str, archive: str) -> str:
+    for label, value in (("owner", owner), ("archive", archive)):
         if not SAFE_NAME.fullmatch(value):
             raise ValueError(f"Invalid {label}: {value!r}")
-    archive_url = f"{BASE}/~{owner}/+archive/ubuntu/{archive}"
+    return f"{BASE}/~{owner}/+archive/ubuntu/{archive}"
+
+
+def fetch_sources(owner: str, archive: str, series: str) -> list[dict]:
+    if not SAFE_NAME.fullmatch(series):
+        raise ValueError(f"Invalid series: {series!r}")
     query = urlencode({
         "ws.op": "getPublishedSources",
         "source_name": "ffmpeg",
@@ -58,28 +85,18 @@ def fetch_versions(
         "distro_series": f"{BASE}/ubuntu/{series}",
         "ws.size": 100,
     })
-    page = f"{archive_url}?{query}"
-    versions: list[str] = []
-    for _ in range(30):
-        parsed = urlparse(page)
-        if parsed.scheme != "https" or parsed.netloc != "api.launchpad.net":
-            raise RuntimeError(f"Unexpected Launchpad pagination URL: {page}")
-        req = Request(page, headers={"Accept": "application/json", "User-Agent": "ffmpeg-ubuntu-ppa/1.0"})
-        with urlopen(req, timeout=30) as resp:
-            body = json.load(resp)
-        if not isinstance(body, dict) or not isinstance(body.get("entries"), list):
-            raise ValueError("Unexpected Launchpad API response")
-        for entry in body["entries"]:
-            if exclude_removed and entry.get("status") in REMOVED_SOURCE_STATUSES:
-                continue
-            version = entry.get("source_package_version")
-            if isinstance(version, str):
-                versions.append(version)
-        next_page = body.get("next_collection_link")
-        if not next_page:
-            return versions
-        page = urljoin(page, next_page)
-    raise RuntimeError("Launchpad pagination limit exceeded")
+    return collection(f"{archive_url(owner, archive)}?{query}")
+
+
+def fetch_versions(
+    owner: str, archive: str, series: str, *, exclude_removed: bool = False
+) -> list[str]:
+    return [
+        entry["source_package_version"]
+        for entry in fetch_sources(owner, archive, series)
+        if isinstance(entry.get("source_package_version"), str)
+        and (not exclude_removed or entry.get("status") not in REMOVED_SOURCE_STATUSES)
+    ]
 
 
 def main() -> None:

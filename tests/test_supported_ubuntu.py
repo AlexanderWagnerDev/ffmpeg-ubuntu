@@ -87,12 +87,16 @@ class SupportedUbuntuTests(unittest.TestCase):
         workflows = ROOT / ".github/workflows"
         checker = (workflows / "check-release.yml").read_text()
         pipeline = (workflows / "release-pipeline.yml").read_text()
-        self.assertEqual(checker.count("        continue-on-error: true"), 2)
+        # Guard each individual check rather than a global step count.
+        for step in ("pages", "ppa", "security"):
+            self.assertIn(f"        id: {step}\n        continue-on-error: true", checker)
         self.assertIn("steps.pages.outcome", checker)
         self.assertIn("steps.ppa.outcome", checker)
+        self.assertIn("steps.security.outcome", checker)
         self.assertIn("  check-health:", pipeline)
         self.assertIn("needs.check.outputs.pages_check", pipeline)
         self.assertIn("needs.check.outputs.ppa_check", pipeline)
+        self.assertIn("needs.check.outputs.security_check", pipeline)
 
     def test_pages_downgrades_are_checked_before_deployment(self):
         text = (ROOT / ".github/workflows/pages-apt.yml").read_text()

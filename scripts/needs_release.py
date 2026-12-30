@@ -162,6 +162,11 @@ def ppa_suite_decision(candidate: str, repair: str, sources: list[dict], arches:
         if history is None or compare_versions(candidate, history) > 0:
             return True, False, True
         if compare_versions(repair, history) > 0:
+            if active is not None:
+                status, messages = binary_health(active, arches)
+                if status in {"pending", "pending_failed"}:
+                    print(f"::warning::Recovery deferred: {'; '.join(messages)}")
+                    return False, False, status == "pending"
             return True, True, True
         print("::error::Candidate version already used; explicitly increase revision")
         return False, False, False
@@ -169,6 +174,9 @@ def ppa_suite_decision(candidate: str, repair: str, sources: list[dict], arches:
     current = active["source_package_version"]
     status, messages = binary_health(active, arches)
     print(f"PPA {current}: {status}; {'; '.join(messages)}")
+    if status == "pending_failed":
+        print("::warning::Recovery deferred until outstanding builds/publications settle")
+        return False, False, False
     if status != "failed":
         return False, False, True
     if history is not None and compare_versions(repair, history) > 0:

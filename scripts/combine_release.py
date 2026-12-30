@@ -20,6 +20,7 @@ def combine(base, minimum, pages=None, ppa=None, force=False):
             raise ValueError("Invalid channel revision map")
         for series in SERIES:
             revisions[series] = max(revisions[series], values[series])
+    selected_base = newest(bases)
     if ppa is not None:
         targets = ppa["targets"]
         recoveries = ppa["recoveries"]
@@ -27,11 +28,17 @@ def combine(base, minimum, pages=None, ppa=None, force=False):
             raise ValueError("Invalid PPA target selection")
         # A first upload must not consume its odd recovery slot, including
         # when Pages has a higher revision for this individual suite.
-        for series in set(targets) - set(recoveries):
+        new_base = selected_base != ppa["base"]
+        for series in set(targets) - (set() if new_base else set(recoveries)):
             revisions[series] += revisions[series] % 2
         if force:
+            # Newly forced uploads also need an unused recovery slot. Keep an
+            # already-published odd recovery unchanged for the duplicate guard.
+            for series in set(SERIES) - set(targets):
+                if new_base or revisions[series] > ppa["revisions"][series]:
+                    revisions[series] += revisions[series] % 2
             targets = list(SERIES)
-    return {"base": newest(bases), "revisions": revisions, "ppa_targets": targets}
+    return {"base": selected_base, "revisions": revisions, "ppa_targets": targets}
 
 
 def main():

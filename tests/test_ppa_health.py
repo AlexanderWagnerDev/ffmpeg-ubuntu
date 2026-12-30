@@ -50,3 +50,13 @@ class PpaHealthTests(unittest.TestCase):
         collection.side_effect = [[], []]
         now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
         self.assertEqual(binary_health(self.source, {"arm64"}, now=now)[0], "pending")
+
+    @patch("ppa_health.source_collection")
+    def test_failed_arch_does_not_hide_pending_build(self, collection):
+        collection.side_effect = [
+            [{"arch_tag": "amd64", "buildstate": "Failed to build"},
+             {"arch_tag": "arm64", "buildstate": "Currently building"}], []]
+        state, messages = binary_health(self.source, {"amd64", "arm64"}, now=self.now)
+        self.assertEqual(state, "pending_failed")
+        self.assertTrue(any("amd64: Failed to build" in msg for msg in messages))
+        self.assertTrue(any("arm64: Currently building" in msg for msg in messages))

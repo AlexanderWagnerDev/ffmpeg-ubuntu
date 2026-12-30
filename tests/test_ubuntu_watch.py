@@ -4,9 +4,10 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from ubuntu_watch import fingerprint, published_source
+from ubuntu_watch import fingerprint, published_source, scan, apt_snapshot, source_records, SERIES, COMPONENTS
 from ubuntu_security_watch import recent_advisories
 from needs_release import select_channel_revision, ordering_base, ppa_decision
 from combine_release import combine
@@ -128,6 +129,78 @@ class UbuntuWatchTests(unittest.TestCase):
         self.assertEqual(decision["revisions"], {"noble": 103, "resolute": 103, "stonking": 104})
         self.assertEqual(combine(base, 100, pages, ppa, force=True)["ppa_targets"], list(records))
         self.assertEqual(combine(base, 100, pages, None)["ppa_targets"], [])
+
+    def test_force_preserves_a_recovery_slot_for_new_uploads(self):
+        base = "7:9.1-3"
+        ppa = {"base": base, "revisions": {"noble": 100, "resolute": 103, "stonking": 100},
+               "targets": [], "recoveries": []}
+        pages = {"base": base, "revisions": {"noble": 103, "resolute": 103, "stonking": 100}}
+        result = combine(base, 100, pages, ppa, force=True)
+        self.assertEqual(result["revisions"], {"noble": 104, "resolute": 103, "stonking": 100})
+        self.assertEqual(result["ppa_targets"], list(SERIES))
+        self.assertEqual(combine(base, 100, pages, ppa)["ppa_targets"], [])
+        pages["base"] = "7:9.1-3.1"
+        self.assertEqual(combine(base, 100, pages, ppa, force=True)["revisions"]["resolute"], 104)
+
+    @patch("ubuntu_watch.apt_snapshot")
+    @patch("ubuntu_watch.launchpad_snapshot", side_effect=URLError("unavailable"))
+    def test_launchpad_outage_uses_identical_fingerprint(self, launchpad, apt):
+        apt.return_value = self.snapshot()
+        token, state = scan("10:9.1:7:9.1-3")
+        self.assertEqual(state, self.snapshot())
+        self.assertEqual(token, fingerprint(self.snapshot(), "10:9.1:7:9.1-3"))
+        apt.assert_called_once()
+        apt.side_effect = RuntimeError("no verified indexes")
+        with self.assertRaises(RuntimeError):
+            scan("10:9.1:7:9.1-3")
+
+    def test_source_index_parser(self):
+        data = ["Package: ffmpeg", "Version: 7:6.1.1-3ubuntu1", "Files:", " something",
+                "", "Package: unrelated", "Version: 99", "", "Package: x264", "Version: 2:0.164-1"]
+        self.assertEqual(list(source_records(data)),
+                         [("ffmpeg", "7:6.1.1-3ubuntu1"), ("x264", "2:0.164-1")])
+        with self.assertRaises(ValueError):
+            list(source_records(["Package: ffmpeg", "Version: invalid"]))
+
+    @patch("ubuntu_watch.UBUNTU_KEYRING")
+    @patch("ubuntu_watch.subprocess")
+    def test_apt_snapshot_requires_all_signed_indexes(self, process, keyring):
+        command, update = process.check_output, process.run
+        keyring.is_file.return_value = True
+        keyring.__str__.return_value = "/verified/keyring.gpg"
+        omit = False
+
+        def response(args, **kwargs):
+            if args[0] == "apt-get":
+                lists = Path(next(arg.split("=", 1)[1] for arg in args
+                                  if arg.startswith("Dir::State::lists=")))
+                suite = Path(next(arg.split("=", 1)[1] for arg in args
+                                  if arg.startswith("Dir::Etc::sourcelist="))).read_text().split()[3]
+                rows = []
+                for pocket in (suite, suite + "-updates", suite + "-security"):
+                    for component in COMPONENTS:
+                        if omit and component == "universe":
+                            continue
+                        path = lists / f"{pocket}_{component}"
+                        path.touch()
+                        rows.append(f"{path}|{pocket}|{component}")
+                return "\n".join(rows)
+            version = "7:6.1-2" if "-security_" in args[-1] else "7:6.1-1"
+            return f"Package: ffmpeg\nVersion: {version}\n\n"
+
+        command.side_effect = response
+        snapshot = apt_snapshot()
+        self.assertEqual(set(snapshot), set(SERIES))
+        for series in SERIES:
+            self.assertEqual(snapshot[series]["ffmpeg"], {"version": "7:6.1-2", "pockets": ["Security"]})
+            self.assertIsNone(snapshot[series]["x264"])
+        for args, kwargs in update.call_args_list:
+            self.assertIn("APT::Update::Error-Mode=any", args[0])
+            self.assertIn("Acquire::AllowInsecureRepositories=false", args[0])
+            self.assertTrue(kwargs["check"])
+        omit = True
+        with self.assertRaisesRegex(RuntimeError, "Incomplete signed Ubuntu source indexes"):
+            apt_snapshot()
 
     def test_invalid_fingerprint_rejected(self):
         with self.assertRaises(ValueError):

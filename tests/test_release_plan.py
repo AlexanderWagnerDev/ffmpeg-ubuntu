@@ -87,3 +87,14 @@ class ReleasePlanTests(unittest.TestCase):
         self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+zppa11~noble", [
             {"source_package_version": candidate, "status": "Pending"}
         ], {"arm64"}), (False, False, True))
+
+    @patch("needs_release.binary_health", return_value=("pending_failed", ["amd64 failed", "arm64 building"]))
+    def test_mixed_failed_pending_build_defers_recovery(self, health):
+        candidate = "7:9.1-3+zppa10~noble"
+        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+zppa11~noble", [
+            {"source_package_version": candidate, "status": "Published"}
+        ], {"amd64", "arm64"}), (False, False, False))
+        health.return_value = ("failed", ["amd64 failed"])
+        self.assertEqual(ppa_suite_decision(candidate, "7:9.1-3+zppa11~noble", [
+            {"source_package_version": candidate, "status": "Published"}
+        ], {"amd64", "arm64"}), (True, True, True))

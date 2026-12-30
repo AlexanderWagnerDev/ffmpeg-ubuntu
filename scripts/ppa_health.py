@@ -37,7 +37,7 @@ def source_collection(source: dict, op: str) -> list[dict]:
 
 
 def binary_health(source: dict, arches: set[str], *, now=None) -> tuple[str, list[str]]:
-    """Return ready, pending or failed. Missing binaries get a 24h publishing grace."""
+    """Return ready, pending, pending_failed or failed; allow 24h publishing grace."""
     if not arches:
         raise ValueError("No eligible enabled architectures")
     if source["status"] == "Pending":
@@ -62,14 +62,16 @@ def binary_health(source: dict, arches: set[str], *, now=None) -> tuple[str, lis
         state = builds.get(arch)
         if state is not None and state not in PENDING | {"Successfully built"}:
             problems.append(f"{arch}: {state}")
+        elif state in PENDING:
+            waiting.append(f"{arch}: {state} / binary pending")
         elif binaries.get(arch) == "Published":
             continue
-        elif state in PENDING or binaries.get(arch) == "Pending" or recent:
+        elif binaries.get(arch) == "Pending" or recent:
             waiting.append(f"{arch}: {state or 'waiting for build'} / binary pending")
         else:
             problems.append(f"{arch}: {state or 'no build'} / binary missing")
     if problems:
-        return "failed", problems + waiting
+        return ("pending_failed" if waiting else "failed"), problems + waiting
     if waiting:
         return "pending", waiting
     return "ready", ["all enabled architecture binaries published"]

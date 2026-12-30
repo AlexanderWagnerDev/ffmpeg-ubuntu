@@ -1,0 +1,70 @@
+name: Validate full FFmpeg extra architecture builds
+
+on:
+  workflow_dispatch:
+    inputs:
+      series:
+        description: Ubuntu suite
+        type: choice
+        required: true
+        default: stonking
+        options:
+          - noble
+          - resolute
+          - stonking
+      arch:
+        description: Architecture (amd64v3 requires 26.04 or newer)
+        type: choice
+        required: true
+        default: armhf
+        options:
+          - amd64v3
+          - armhf
+          - ppc64el
+          - riscv64
+          - s390x
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Full test ${{ inputs.series }}/${{ inputs.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      SERIES: ${{ inputs.series }}
+      ARCH: ${{ inputs.arch }}
+      FFMPEG_ALLOW_EMULATION: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate target
+        run: bash -eu scripts/ubuntu-target.sh
+      - name: Register QEMU emulators
+        if: inputs.arch != 'amd64v3'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.3-68
+          platforms: arm,ppc64le,riscv64,s390x
+      - name: Configure signed Debian source repository
+        run: sudo bash scripts/setup-build-env.sh
+      - name: Prepare and verify source
+        run: |
+          bash scripts/build-source.sh "$SERIES" 1
+          bash scripts/verify-source.sh "$SERIES"
+      - name: Resolve target build dependencies
+        run: bash scripts/check-build-deps.sh "$SERIES" "$ARCH"
+      - name: Compile FFmpeg for the selected architecture
+        run: bash scripts/build-binaries.sh "$SERIES" "$ARCH"
+      - name: Install and smoke-test packages in a fresh container
+        run: bash scripts/test-binaries.sh "$SERIES" "$ARCH"
+      - name: Preserve tested binaries (not published)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-test-${{ inputs.series }}-${{ inputs.arch }}
+          path: binaries/${{ inputs.series }}/${{ inputs.arch }}/*.deb
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

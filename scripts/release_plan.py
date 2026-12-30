@@ -78,7 +78,7 @@ def main():
     base = package_base(debian, stable)
     count = int(subprocess.check_output(
         ["git", "rev-list", "--count", "--first-parent", "HEAD", "--",
-         "scripts", ".github/workflows/build-release.yml"], text=True
+         "scripts", ".github/workflows/build-release.yml", ".github/workflows/prepare-release.yml"], text=True
     ))
     # Reserve the following odd revision for one bounded PPA recovery attempt.
     automatic = max(2, 2 * count)

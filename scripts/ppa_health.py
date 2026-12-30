@@ -1,13 +1,18 @@
 """Read Launchpad publication and build state without credentials or mutations."""
+import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from check_launchpad import archive_url, collection, fetch_json
 from release_plan import newest
+from architectures import SUPPORTED
 
 OWNER = "alexanderwagnerdev"
 ARCHIVE = "ffmpeg"
-SUPPORTED = {"amd64", "amd64v3", "arm64", "armhf", "ppc64el", "riscv64", "s390x"}
+
+# Match SONAME package names without hardcoding the FFmpeg major version.
+CORE = ("ffmpeg", "ffplay", "libavcodec", "libavdevice", "libavfilter",
+        "libavformat", "libavutil", "libswresample", "libswscale")
 PENDING = {"Needs building", "Currently building", "Uploading build",
            "Gathering build output", "Cancelling build"}
 
@@ -16,7 +21,7 @@ def enabled_arches() -> set[str]:
     archive = fetch_json(archive_url(OWNER, ARCHIVE))
     result = {entry["name"] for entry in collection(archive["processors_collection_link"])}
     if result - SUPPORTED:
-        print(f"::warning::Ignoring processors outside supported PPA targets: {sorted(result - SUPPORTED)}")
+        print(f"::warning::Enabled processors outside supported PPA targets (i386 is not supported): {sorted(result - SUPPORTED)}")
     supported = result & SUPPORTED
     if not supported:
         raise ValueError(f"No supported enabled PPA processors: {result}")
@@ -50,28 +55,36 @@ def binary_health(source: dict, arches: set[str], *, now=None) -> tuple[str, lis
     builds = {b["arch_tag"]: b["buildstate"] for b in source_collection(source, "getBuilds")}
     binaries = {}
     for binary in source_collection(source, "getPublishedBinaries"):
-        if (binary.get("binary_package_name") != "ffmpeg"
-                or binary.get("binary_package_version") != source["source_package_version"]
+        if (binary.get("binary_package_version") != source["source_package_version"]
                 or binary.get("status") not in {"Published", "Pending"}):
             continue
+        name = binary.get("binary_package_name", "")
+        component = next((p for p in CORE if name == p or
+                          (p.startswith("lib") and re.fullmatch(re.escape(p) + r"[0-9]+", name))), None)
+        if component is None:
+            continue
         arch = binary["distro_arch_series_link"].rstrip("/").rsplit("/", 1)[-1]
-        if binaries.get(arch) != "Published":
-            binaries[arch] = binary["status"]
-    problems, waiting = [], []
+        packages = binaries.setdefault(arch, {})
+        if packages.get(component) != "Published":
+            packages[component] = binary["status"]
+    problems, waiting, ready = [], [], []
     for arch in sorted(arches):
         state = builds.get(arch)
+        published = binaries.get(arch, {})
+        missing = [p for p in CORE if published.get(p) != "Published"]
+        detail = ", ".join(missing)
         if state is not None and state not in PENDING | {"Successfully built"}:
-            problems.append(f"{arch}: {state}")
+            problems.append(f"{arch}: {state}; missing: {detail or 'none'}")
         elif state in PENDING:
-            waiting.append(f"{arch}: {state} / binary pending")
-        elif binaries.get(arch) == "Published":
-            continue
-        elif binaries.get(arch) == "Pending" or recent:
-            waiting.append(f"{arch}: {state or 'waiting for build'} / binary pending")
+            waiting.append(f"{arch}: {state} / binary pending; missing: {detail or 'none'}")
+        elif not missing:
+            ready.append(f"{arch}: all {len(CORE)} core binaries published")
+        elif recent or any(published.get(p) == "Pending" for p in missing):
+            waiting.append(f"{arch}: {state or 'waiting for build'} / binary pending; missing: {detail}")
         else:
-            problems.append(f"{arch}: {state or 'no build'} / binary missing")
+            problems.append(f"{arch}: {state or 'no build'} / binary missing: {detail}")
     if problems:
-        return ("pending_failed" if waiting else "failed"), problems + waiting
+        return ("pending_failed" if waiting else "failed"), problems + waiting + ready
     if waiting:
-        return "pending", waiting
-    return "ready", ["all enabled architecture binaries published"]
+        return "pending", waiting + ready
+    return "ready", ready

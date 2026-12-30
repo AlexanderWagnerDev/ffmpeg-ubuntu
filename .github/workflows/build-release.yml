@@ -3,28 +3,8 @@ name: Build validated FFmpeg release packages
 on:
   workflow_call:
     inputs:
-      ubuntu_sources:
-        description: Observed Ubuntu FFmpeg source versions by suite
-        required: true
-        type: string
-      fingerprint:
-        description: Ubuntu archive and packaging input fingerprint
-        required: true
-        type: string
-      stable:
-        description: Exact official stable FFmpeg version
-        required: true
-        type: string
-      debian:
-        description: Exact Debian testing source version
-        required: true
-        type: string
-      base:
-        description: Upgrade-safe package ordering base
-        required: true
-        type: string
-      revisions:
-        description: JSON map of positive package revisions by Ubuntu suite
+      targets:
+        description: JSON matrix of selected native Noble, Resolute, and Stonking targets
         required: true
         type: string
 
@@ -32,71 +12,12 @@ permissions:
   contents: read
 
 jobs:
-  prepare-source:
-    name: Prepare ${{ matrix.series }} FFmpeg source
-    strategy:
-      fail-fast: false
-      matrix:
-        series: [noble, resolute, stonking]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout verified packaging automation
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Validate package revision
-        env:
-          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
-        run: |
-          [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || exit 2
-      - name: Configure signed Debian source repository
-        run: sudo bash scripts/setup-build-env.sh
-      - name: Build and validate FFmpeg source
-        env:
-          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
-          FFMPEG_STABLE_VERSION: ${{ inputs.stable }}
-          DEBIAN_SOURCE_VERSION: ${{ inputs.debian }}
-          PACKAGE_ORDERING_BASE: ${{ inputs.base }}
-          UBUNTU_FINGERPRINT: ${{ inputs.fingerprint }}
-          UBUNTU_SOURCE_VERSIONS: ${{ inputs.ubuntu_sources }}
-        run: |
-          test -n "$FFMPEG_STABLE_VERSION" && test -n "$DEBIAN_SOURCE_VERSION"
-          [[ "$UBUNTU_FINGERPRINT" =~ ^[a-f0-9]{12}$ ]]
-          bash scripts/build-source.sh "${{ matrix.series }}" "$REVISION"
-          bash scripts/verify-source.sh "${{ matrix.series }}"
-      - name: Upload prepared source for native builds
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ffmpeg-source-${{ matrix.series }}
-          path: dist/${{ matrix.series }}/
-          if-no-files-found: error
-          retention-days: 3
-
   build:
-    needs: prepare-source
     name: Build and test ${{ matrix.series }} ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - series: noble
-            arch: amd64
-            runner: ubuntu-latest
-          - series: noble
-            arch: arm64
-            runner: ubuntu-26.04-arm
-          - series: resolute
-            arch: amd64
-            runner: ubuntu-latest
-          - series: resolute
-            arch: arm64
-            runner: ubuntu-26.04-arm
-          - series: stonking
-            arch: amd64
-            runner: ubuntu-latest
-          - series: stonking
-            arch: arm64
-            runner: ubuntu-26.04-arm
+        include: ${{ fromJSON(inputs.targets) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 300
     steps:
@@ -121,7 +42,7 @@ jobs:
       - name: Verify source and Ubuntu build dependencies
         run: |
           bash scripts/verify-source.sh "${{ matrix.series }}"
-          bash scripts/check-build-deps.sh "${{ matrix.series }}"
+          bash scripts/check-build-deps.sh "${{ matrix.series }}" "${{ matrix.arch }}"
       - name: Build FFmpeg binaries in native target Ubuntu container
         run: bash scripts/build-binaries.sh "${{ matrix.series }}" "${{ matrix.arch }}"
       - name: Install and smoke-test binaries in fresh target Ubuntu container

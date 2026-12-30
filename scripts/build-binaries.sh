@@ -1,24 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build actual Ubuntu .deb files in a native-architecture target Ubuntu container.
+# Build actual Ubuntu .deb files in the requested target Ubuntu container.
 # This process executes packaging scripts: do not inject signing credentials.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERIES="${1:-}"
 ARCH="${2:-}"
-case "$SERIES" in
-  noble) RELEASE=24.04 ;;
-  resolute) RELEASE=26.04 ;;
-  stonking) RELEASE=26.10 ;;
-  *) echo "Usage: $0 noble|resolute|stonking amd64|arm64" >&2; exit 2 ;;
-esac
-[[ "$ARCH" == "amd64" || "$ARCH" == "arm64" ]] || {
-  echo "Architecture must be amd64 or arm64" >&2; exit 2;
-}
-case "$(uname -m):$ARCH" in
-  x86_64:amd64|aarch64:arm64) ;;
-  *) echo "Wrong host architecture: $(uname -m) for $ARCH (use a native GitHub runner)" >&2; exit 2 ;;
-esac
+# shellcheck source=scripts/ubuntu-target.sh
+source "$ROOT/scripts/ubuntu-target.sh"
+if [[ "$(uname -m)" != "$HOST_ARCH" && "${FFMPEG_ALLOW_EMULATION:-0}" != 1 ]]; then
+  echo "Wrong host architecture for $ARCH; use a native runner or opt into emulation" >&2
+  exit 2
+fi
 command -v docker >/dev/null || { echo "Docker is required" >&2; exit 2; }
 SOURCE_DIR="$ROOT/dist/$SERIES"
 OUTPUT_DIR="$ROOT/binaries/$SERIES/$ARCH"
@@ -30,14 +23,24 @@ mkdir -p "$OUTPUT_DIR"
   echo "Output directory must be empty" >&2; exit 1;
 }
 
-docker run --rm \
+docker run --rm --platform "$PLATFORM" \
   --mount "type=bind,src=$SOURCE_DIR,dst=/sources,readonly" \
   --mount "type=bind,src=$OUTPUT_DIR,dst=/output" \
   --env DEBIAN_FRONTEND=noninteractive \
-  "ubuntu:$RELEASE" bash -euo pipefail -c '
-    apt-get update -qq
+  --env "TARGET_ARCH=$ARCH" --env "TARGET_ABI=$TARGET_ABI" \
+  --env "FFMPEG_PPA_BUILD=${FFMPEG_ALLOW_EMULATION:-0}" \
+  "ubuntu:$RELEASE" bash -euo pipefail -c "$TARGET_SETUP"'
     apt-get install -y --no-install-recommends build-essential fakeroot dpkg-dev ca-certificates
-    apt-get build-dep -y /sources/ffmpeg_*.dsc
+    if [[ "$FFMPEG_PPA_BUILD" == 1 ]]; then
+      export DEB_BUILD_PROFILES="noudeb derivative.ubuntu"
+      apt-get --build-profiles=noudeb,derivative.ubuntu build-dep -y /sources/ffmpeg_*.dsc
+    else
+      apt-get build-dep -y /sources/ffmpeg_*.dsc
+    fi
+    if [[ "$TARGET_ARCH" == amd64v3 ]]; then
+      export DEB_CFLAGS_MAINT_APPEND="-march=x86-64-v3"
+      export DEB_CXXFLAGS_MAINT_APPEND="-march=x86-64-v3"
+    fi
     mkdir -p /work
     dpkg-source -x /sources/ffmpeg_*.dsc /work/ffmpeg
     cd /work/ffmpeg
@@ -55,7 +58,7 @@ packages=("$OUTPUT_DIR"/*.deb)
 [[ "${#packages[@]}" -gt 0 ]] || { echo "No .deb files produced" >&2; exit 1; }
 for deb in "${packages[@]}"; do
   pkgarch="$(dpkg-deb -f "$deb" Architecture)"
-  [[ "$pkgarch" == "$ARCH" || "$pkgarch" == all ]] || {
+  [[ "$pkgarch" == "$TARGET_ABI" || "$pkgarch" == all ]] || {
     echo "Unexpected architecture $pkgarch in $deb" >&2; exit 1;
   }
 done

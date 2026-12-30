@@ -28,6 +28,12 @@ on:
         value: ${{ jobs.check.outputs.revisions }}
       base:
         value: ${{ jobs.check.outputs.base }}
+      build_suites:
+        value: ${{ jobs.check.outputs.build_suites }}
+      native_matrix:
+        value: ${{ jobs.check.outputs.native_matrix }}
+      ppa_matrix:
+        value: ${{ jobs.check.outputs.ppa_matrix }}
       ppa_targets:
         value: ${{ jobs.check.outputs.ppa_targets }}
       ppa_health:
@@ -62,6 +68,9 @@ jobs:
       debian: ${{ steps.plan.outputs.debian }}
       revisions: ${{ steps.decide.outputs.revisions }}
       base: ${{ steps.decide.outputs.base }}
+      build_suites: ${{ steps.decide.outputs.build_suites }}
+      native_matrix: ${{ steps.decide.outputs.native_matrix }}
+      ppa_matrix: ${{ steps.decide.outputs.ppa_matrix }}
       ppa_targets: ${{ steps.decide.outputs.ppa_targets }}
       ppa_health: ${{ steps.ppa.outputs.healthy }}
       build: ${{ steps.decide.outputs.build }}
@@ -127,6 +136,7 @@ jobs:
           PAGES_REVISIONS: ${{ steps.pages.outputs.revisions }}
           PPA_REVISIONS: ${{ steps.ppa.outputs.revisions }}
           PPA_TARGETS: ${{ steps.ppa.outputs.targets }}
+          PPA_ENABLED_ARCHES: ${{ steps.ppa.outputs.enabled_arches }}
           PPA_RECOVERIES: ${{ steps.ppa.outputs.recoveries }}
           FINGERPRINT: ${{ steps.plan.outputs.fingerprint }}
           PPA_HEALTH: ${{ steps.ppa.outputs.healthy }}

@@ -1,30 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Test apt dependency resolution and basic runtime behavior in a clean native
+# Test apt dependency resolution and basic runtime behavior in a clean
 # target Ubuntu container, before any package is allowed into the public repo.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERIES="${1:-}"
 ARCH="${2:-}"
-case "$SERIES" in
-  noble) RELEASE=24.04 ;;
-  resolute) RELEASE=26.04 ;;
-  stonking) RELEASE=26.10 ;;
-  *) echo "Usage: $0 noble|resolute|stonking amd64|arm64" >&2; exit 2 ;;
-esac
-[[ "$ARCH" == amd64 || "$ARCH" == arm64 ]] || {
-  echo "Architecture must be amd64 or arm64" >&2; exit 2;
-}
+# shellcheck source=scripts/ubuntu-target.sh
+source "$ROOT/scripts/ubuntu-target.sh"
+if [[ "$(uname -m)" != "$HOST_ARCH" && "${FFMPEG_ALLOW_EMULATION:-0}" != 1 ]]; then
+  echo "Wrong host architecture for $ARCH; use a native runner or opt into emulation" >&2
+  exit 2
+fi
 BINARIES="$ROOT/binaries/$SERIES/$ARCH"
 shopt -s nullglob
 packages=("$BINARIES"/*.deb)
 [[ "${#packages[@]}" -gt 0 ]] || { echo "No binary packages to test" >&2; exit 1; }
 
-docker run --rm \
+docker run --rm --platform "$PLATFORM" \
   --mount "type=bind,src=$BINARIES,dst=/packages,readonly" \
   --env DEBIAN_FRONTEND=noninteractive \
-  "ubuntu:$RELEASE" bash -euo pipefail -c '
-    apt-get update -qq
+  --env "TARGET_ARCH=$ARCH" --env "TARGET_ABI=$TARGET_ABI" \
+  "ubuntu:$RELEASE" bash -euo pipefail -c "$TARGET_SETUP"'
     apt-get install -y --no-install-recommends dpkg-dev binutils
     mkdir -p /tmp/aptrepo
     cp /packages/*.deb /tmp/aptrepo/
@@ -32,7 +29,10 @@ docker run --rm \
     dpkg-scanpackages . /dev/null > Packages
     printf "deb [trusted=yes] file:/tmp/aptrepo ./\n" > /etc/apt/sources.list.d/ffmpeg-local.list
     apt-get update -qq
-    apt-get install -y --no-install-recommends ffmpeg ffplay
+    version="$(dpkg-deb -f "$(find /packages -maxdepth 1 -name "ffmpeg_*.deb" -print -quit)" Version)"
+    test -n "$version"
+    apt-get install -y --no-install-recommends "ffmpeg=$version" "ffplay=$version"
+    [[ "$(dpkg-query -W -f="\${Version}" ffmpeg)" == "$version" ]]
     ffmpeg -hide_banner -version | grep -Eq "^ffmpeg version (n)?[0-9]+\."
     ffprobe -hide_banner -version | grep -Eq "^ffprobe version (n)?[0-9]+\."
     ffplay -hide_banner -version | grep -Eq "^ffplay version (n)?[0-9]+\."

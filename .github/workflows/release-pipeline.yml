@@ -11,6 +11,8 @@ on:
       - '.github/workflows/release-pipeline.yml'
       - '.github/workflows/check-release.yml'
       - '.github/workflows/build-release.yml'
+      - '.github/workflows/prepare-release.yml'
+      - '.github/workflows/validate-ppa.yml'
       - '.github/workflows/pages-apt.yml'
       - '.github/workflows/publish-ppa.yml'
   workflow_dispatch:
@@ -20,6 +22,11 @@ on:
         type: boolean
         required: true
         default: false
+      full_architecture_builds:
+        description: Also compile and smoke-test all selected extra PPA architectures
+        type: boolean
+        default: false
+        required: false
       revision:
         description: Minimum Ubuntu package revision (empty selects automatic revision)
         type: string
@@ -45,18 +52,40 @@ jobs:
     permissions:
       contents: read
 
-  build:
+  prepare:
     needs: check
     if: needs.check.outputs.build == 'true'
-    name: Build and test all Ubuntu packages
-    uses: ./.github/workflows/build-release.yml
+    name: Prepare selected Ubuntu sources
+    uses: ./.github/workflows/prepare-release.yml
     with:
+      suites: ${{ needs.check.outputs.build_suites }}
       revisions: ${{ needs.check.outputs.revisions }}
       base: ${{ needs.check.outputs.base }}
       stable: ${{ needs.check.outputs.stable }}
       fingerprint: ${{ needs.check.outputs.fingerprint }}
       ubuntu_sources: ${{ needs.check.outputs.ubuntu_sources }}
       debian: ${{ needs.check.outputs.debian }}
+    permissions:
+      contents: read
+
+  build:
+    needs: [check, prepare]
+    if: needs.check.outputs.build == 'true'
+    name: Build and test selected native targets
+    uses: ./.github/workflows/build-release.yml
+    with:
+      targets: ${{ needs.check.outputs.native_matrix }}
+    permissions:
+      contents: read
+
+  ppa-preflight:
+    needs: [check, prepare]
+    if: needs.check.outputs.ppa == 'true'
+    name: Validate additional Launchpad architectures
+    uses: ./.github/workflows/validate-ppa.yml
+    with:
+      targets: ${{ needs.check.outputs.ppa_matrix }}
+      full_build: ${{ inputs.full_architecture_builds || false }}
     permissions:
       contents: read
 
@@ -74,7 +103,7 @@ jobs:
       PAGES_APT_GPG_FINGERPRINT: ${{ secrets.PAGES_APT_GPG_FINGERPRINT }}
 
   ppa:
-    needs: [check, build]
+    needs: [check, build, ppa-preflight]
     if: needs.check.outputs.ppa == 'true'
     name: Sign and upload Launchpad PPA sources
     uses: ./.github/workflows/publish-ppa.yml
@@ -87,7 +116,7 @@ jobs:
       PPA_GPG_FINGERPRINT: ${{ secrets.PPA_GPG_FINGERPRINT }}
 
   check-health:
-    needs: [check, build, pages, ppa]
+    needs: [check, prepare, build, ppa-preflight, pages, ppa]
     if: always()
     name: Report release and publication failures
     runs-on: ubuntu-latest
@@ -101,6 +130,8 @@ jobs:
           BUILD_REQUIRED: ${{ needs.check.outputs.build }}
           PAGES_REQUIRED: ${{ needs.check.outputs.pages }}
           PPA_REQUIRED: ${{ needs.check.outputs.ppa }}
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          PREFLIGHT_RESULT: ${{ needs.ppa-preflight.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           PAGES_RESULT: ${{ needs.pages.result }}
           PPA_RESULT: ${{ needs.ppa.result }}
@@ -145,6 +176,8 @@ jobs:
                 failed=1
               fi
             }
+            check_required_job 'source preparation' "$BUILD_REQUIRED" "$PREPARE_RESULT"
+            check_required_job 'Launchpad architecture checks' "$PPA_REQUIRED" "$PREFLIGHT_RESULT"
             check_required_job 'package build' "$BUILD_REQUIRED" "$BUILD_RESULT"
             check_required_job 'GitHub Pages publication' "$PAGES_REQUIRED" "$PAGES_RESULT"
             check_required_job 'Launchpad PPA upload' "$PPA_REQUIRED" "$PPA_RESULT"

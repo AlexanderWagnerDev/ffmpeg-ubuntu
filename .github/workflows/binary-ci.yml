@@ -1,34 +1,13 @@
 name: Validate FFmpeg native binary builds
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/build-binaries.sh'
-      - 'scripts/test-binaries.sh'
-      - 'scripts/build-source.sh'
-      - 'scripts/prepare-upstream.sh'
-      - 'scripts/latest_release.py'
-      - 'scripts/patch_ubuntu_control.py'
-      - 'scripts/check-build-deps.sh'
-      - 'scripts/setup-build-env.sh'
-      - 'scripts/package_version.py'
-      - 'scripts/release_plan.py'
-      - 'scripts/ubuntu_watch.py'
-      - '.github/workflows/binary-ci.yml'
   pull_request:
     paths:
-      - 'scripts/build-binaries.sh'
-      - 'scripts/test-binaries.sh'
-      - 'scripts/build-source.sh'
-      - 'scripts/prepare-upstream.sh'
-      - 'scripts/latest_release.py'
-      - 'scripts/patch_ubuntu_control.py'
-      - 'scripts/check-build-deps.sh'
-      - 'scripts/setup-build-env.sh'
-      - 'scripts/package_version.py'
-      - 'scripts/release_plan.py'
-      - 'scripts/ubuntu_watch.py'
+      - 'scripts/**'
       - '.github/workflows/binary-ci.yml'
+      - '.github/workflows/build-release.yml'
+      - '.github/workflows/prepare-release.yml'
+      - '.github/workflows/validate-ppa.yml'
+      - '.github/workflows/emulated-build.yml'
   workflow_dispatch:
 
 permissions:
@@ -39,9 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PRs exercise the changed debhelper-14 path on one native target.
-        # Main and manual builds keep the full Ubuntu/architecture matrix.
-        series: ${{ fromJSON(github.event_name == 'pull_request' && '["stonking"]' || '["noble","resolute","stonking"]') }}
+        # PRs cover both debhelper compatibility paths; manual runs cover all six.
+        # The release pipeline handles production builds on main.
+        series: ${{ fromJSON(github.event_name == 'pull_request' && '["noble","stonking"]' || '["noble","resolute","stonking"]') }}
         arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64","arm64"]') }}
     name: FFmpeg ${{ matrix.series }}/${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-latest' }}
@@ -58,7 +37,7 @@ jobs:
       - name: Verify package source
         run: bash scripts/verify-source.sh "${{ matrix.series }}"
       - name: Verify Ubuntu build dependencies
-        run: bash scripts/check-build-deps.sh "${{ matrix.series }}"
+        run: bash scripts/check-build-deps.sh "${{ matrix.series }}" "${{ matrix.arch }}"
       - name: Compile native FFmpeg packages
         run: bash scripts/build-binaries.sh "${{ matrix.series }}" "${{ matrix.arch }}"
       - name: Install and smoke-test FFmpeg

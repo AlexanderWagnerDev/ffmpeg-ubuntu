@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from check_launchpad import fetch_sources
+from architectures import SERIES, eligible_arches
 from package_version import SOURCE_VERSION_RE, ubuntu_version
 from ppa_health import active_source, binary_health, enabled_arches, OWNER, ARCHIVE
 from release_plan import compare_versions, newest
@@ -45,7 +46,6 @@ def publication_needs_update(
     )
 
 
-SERIES = ("noble", "resolute", "stonking")
 
 
 def get_pages_versions(series: str, arch: str = "amd64") -> list[str]:
@@ -186,12 +186,15 @@ def ppa_suite_decision(candidate: str, repair: str, sources: list[dict], arches:
     return False, False, False
 
 
-def ppa_decision(base: str, generations: dict, fingerprint: str = "", records=None):
+def ppa_decision(base: str, generations: dict, fingerprint: str = "", records=None, enabled=None):
     """Return upload targets, recovery targets, and per-suite build revisions."""
-    enabled = enabled_arches()
+    enabled = enabled_arches() if enabled is None else enabled
     targets, recoveries, revisions, healthy = [], [], {}, True
     for series in SERIES:
-        arches = enabled - ({"amd64v3"} if series == "noble" else set())
+        eligible = eligible_arches(series)
+        arches = enabled & eligible
+        if eligible - enabled:
+            print(f"::warning::PPA {series}: intended but not enabled: {sorted(eligible - enabled)}")
         if not arches:
             raise ValueError(f"No eligible enabled PPA processors for {series}")
         sources = records[series] if records is not None else fetch_sources(OWNER, ARCHIVE, series)
@@ -224,6 +227,7 @@ def main() -> None:
     if not re.fullmatch(r"[a-f0-9]{12}", args.fingerprint):
         raise ValueError("Invalid Ubuntu build-input fingerprint")
     targets, recoveries, healthy = [], [], True
+    enabled = set()
     if args.channel == "pages":
         indexes = {(series, arch): get_pages_versions(series, arch)
                    for series in SERIES for arch in ("amd64", "arm64")}
@@ -240,7 +244,8 @@ def main() -> None:
         base = ordering_base(args.base, versions)
         generations = {series: select_channel_revision(base, args.revision, args.fingerprint,
                        {series: values}, recovery=True) for series, values in versions.items()}
-        targets, recoveries, revisions, healthy = ppa_decision(base, generations, args.fingerprint, records)
+        enabled = enabled_arches()
+        targets, recoveries, revisions, healthy = ppa_decision(base, generations, args.fingerprint, records, enabled)
         needed = bool(targets)
     recovery = bool(recoveries)
     print(f"Update needed: {needed}; PPA targets: {targets}; recovery: {recoveries}; healthy: {healthy}")
@@ -250,7 +255,7 @@ def main() -> None:
             for name, value in (("update", needed), ("recovery", recovery), ("healthy", healthy)):
                 handle.write(f"{name}={str(value).lower()}\n")
             handle.write(f"base={base}\n")
-            for name, value in (("revisions", revisions), ("targets", targets), ("recoveries", recoveries)):
+            for name, value in (("revisions", revisions), ("targets", targets), ("recoveries", recoveries), ("enabled_arches", sorted(enabled))):
                 handle.write(f"{name}={json.dumps(value, separators=(',', ':'))}\n")
 
 

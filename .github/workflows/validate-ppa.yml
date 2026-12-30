@@ -1,0 +1,89 @@
+name: Validate Launchpad build dependencies
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: JSON matrix of extra Ubuntu suite and architecture targets
+        required: true
+        type: string
+      full_build:
+        description: Run complete FFmpeg compilation and smoke test after dependency checks
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Dependencies ${{ matrix.series }}/${{ matrix.arch }} (enabled ${{ matrix.required }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.full_build && 360 || 45 }}
+    continue-on-error: ${{ !matrix.required }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.targets) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Register QEMU emulators
+        if: matrix.arch != 'amd64v3'
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          image: tonistiigi/binfmt:qemu-v10.2.3-68
+          platforms: arm,ppc64le,riscv64,s390x
+      - name: Download exact prepared source
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffmpeg-source-${{ matrix.series }}
+          path: dist/${{ matrix.series }}
+      - name: Resolve build dependencies on target architecture
+        id: preflight
+        env:
+          SERIES: ${{ matrix.series }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -o pipefail
+          bash scripts/check-build-deps.sh "$SERIES" "$ARCH" 2>&1 | tee dependency-check.log
+      - name: Compile FFmpeg on extra architecture (optional)
+        id: compile
+        if: inputs.full_build
+        env:
+          SERIES: ${{ matrix.series }}
+          ARCH: ${{ matrix.arch }}
+          FFMPEG_ALLOW_EMULATION: '1'
+        run: bash scripts/build-binaries.sh "$SERIES" "$ARCH"
+      - name: Install and smoke-test extra architecture (optional)
+        id: smoke
+        if: inputs.full_build
+        env:
+          SERIES: ${{ matrix.series }}
+          ARCH: ${{ matrix.arch }}
+          FFMPEG_ALLOW_EMULATION: '1'
+        run: bash scripts/test-binaries.sh "$SERIES" "$ARCH"
+      - name: Report architecture-specific result
+        if: always()
+        env:
+          SERIES: ${{ matrix.series }}
+          ARCH: ${{ matrix.arch }}
+          REQUIRED: ${{ matrix.required }}
+          RESULT: ${{ steps.preflight.outcome }}
+          COMPILE: ${{ steps.compile.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+        run: |
+          printf '### Launchpad dependency check: %s/%s\n\n- Enabled: %s\n- Dependency result: %s\n- Compilation: %s\n- Smoke test: %s\n' "$SERIES" "$ARCH" "$REQUIRED" "$RESULT" "$COMPILE" "$SMOKE" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$RESULT" != success || "$COMPILE" == failure || "$SMOKE" == failure ]]; then
+            echo "::warning::$SERIES/$ARCH validation did not pass (enabled: $REQUIRED)"
+          fi
+      - name: Preserve dependency check log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ppa-dependencies-${{ matrix.series }}-${{ matrix.arch }}
+          path: dependency-check.log
+          if-no-files-found: warn
+          retention-days: 7

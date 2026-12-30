@@ -3,7 +3,7 @@
 import json
 import os
 
-from needs_release import SERIES
+from architectures import SERIES, build_matrices
 from release_plan import newest
 
 
@@ -54,6 +54,9 @@ def main():
                    recoveries=json.loads(os.environ["PPA_RECOVERIES"]))
     result = combine(os.environ["BASE"], int(os.environ["REVISION"]), pages, ppa,
                      os.environ["FORCE"] == "true")
+    pages_required = pages is not None and (os.environ["PAGES_UPDATE"] == "true" or os.environ["FORCE"] == "true")
+    enabled = json.loads(os.environ["PPA_ENABLED_ARCHES"]) if ppa is not None else []
+    result.update(build_matrices(pages_required, result["ppa_targets"], enabled))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
         for key, value in result.items():
             value = value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))

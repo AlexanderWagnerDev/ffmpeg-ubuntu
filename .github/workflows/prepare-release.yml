@@ -1,0 +1,78 @@
+name: Prepare validated FFmpeg release sources
+
+on:
+  workflow_call:
+    inputs:
+      ubuntu_sources:
+        description: Observed Ubuntu FFmpeg source versions by suite
+        required: true
+        type: string
+      fingerprint:
+        description: Ubuntu archive and packaging input fingerprint
+        required: true
+        type: string
+      stable:
+        description: Exact official stable FFmpeg version
+        required: true
+        type: string
+      debian:
+        description: Exact Debian testing source version
+        required: true
+        type: string
+      base:
+        description: Upgrade-safe package ordering base
+        required: true
+        type: string
+      suites:
+        description: JSON list of selected suites (noble, resolute, stonking)
+        required: true
+        type: string
+      revisions:
+        description: JSON map of positive package revisions by Ubuntu suite
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-source:
+    name: Prepare ${{ matrix.series }} FFmpeg source
+    strategy:
+      fail-fast: false
+      matrix:
+        series: ${{ fromJSON(inputs.suites) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout verified packaging automation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate package revision
+        env:
+          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
+        run: |
+          [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || exit 2
+      - name: Configure signed Debian source repository
+        run: sudo bash scripts/setup-build-env.sh
+      - name: Build and validate FFmpeg source
+        env:
+          REVISION: ${{ fromJSON(inputs.revisions)[matrix.series] }}
+          FFMPEG_STABLE_VERSION: ${{ inputs.stable }}
+          DEBIAN_SOURCE_VERSION: ${{ inputs.debian }}
+          PACKAGE_ORDERING_BASE: ${{ inputs.base }}
+          UBUNTU_FINGERPRINT: ${{ inputs.fingerprint }}
+          UBUNTU_SOURCE_VERSIONS: ${{ inputs.ubuntu_sources }}
+        run: |
+          test -n "$FFMPEG_STABLE_VERSION" && test -n "$DEBIAN_SOURCE_VERSION"
+          [[ "$UBUNTU_FINGERPRINT" =~ ^[a-f0-9]{12}$ ]]
+          bash scripts/build-source.sh "${{ matrix.series }}" "$REVISION"
+          bash scripts/verify-source.sh "${{ matrix.series }}"
+      - name: Upload prepared source for validation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffmpeg-source-${{ matrix.series }}
+          path: dist/${{ matrix.series }}/
+          if-no-files-found: error
+          retention-days: 3
+

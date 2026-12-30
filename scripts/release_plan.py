@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Resolve one stable FFmpeg and signed Debian source version for the entire run."""
 import os
+import json
 import re
 import subprocess
 from functools import cmp_to_key
@@ -75,10 +76,16 @@ def main():
     if not re.fullmatch(r"[1-9][0-9]*", requested):
         raise ValueError("Revision must be a positive integer")
     revision = max(automatic, int(requested))
+    # Lazy import avoids a module cycle: the watcher uses compare_versions.
+    from ubuntu_watch import scan
+    fingerprint, snapshot = scan(str(count))
+    ubuntu_sources = json.dumps({series: sources['ffmpeg']['version']
+                                 for series, sources in snapshot.items()}, separators=(',', ':'))
     print(f"Stable {stable}; Debian source {debian}; base {base}; revision {revision}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
         for key, value in (("stable", stable), ("debian", debian), ("base", base),
-                           ("revision", revision), ("repair_revision", automatic + 1)):
+                           ("revision", revision), ("fingerprint", fingerprint),
+                           ("ubuntu_sources", ubuntu_sources)):
             handle.write(f"{key}={value}\n")
 
 

@@ -77,13 +77,41 @@ def get_pages_versions(series: str, arch: str = "amd64") -> list[str]:
     return result
 
 
-def pages_decision(base: str, revision: int) -> bool:
+def select_channel_revision(base: str, requested: int, fingerprint: str,
+                            versions: dict, *, recovery: bool = False) -> tuple[int, int]:
+    """Reuse a fingerprint's generation; allocate a higher one only on a change.
+
+    A digest identifies inputs, not version ordering. Numeric revisions preserve
+    monotonic upgrades even when the new digest sorts below the previous digest.
+    Historical PPA versions participate so failed or removed uploads are not reused.
+    """
+    seen = []
+    for series, values in versions.items():
+        pattern = re.compile(rf"^{re.escape(base)}\.([1-9][0-9]*)(?:\+u([a-f0-9]{{12}}))?~{re.escape(series)}$")
+        for version in values:
+            match = pattern.fullmatch(version)
+            if match:
+                seen.append((int(match.group(1)), match.group(2) or ""))
+    highest = max((rev for rev, _ in seen), default=0)
+    if highest and any(rev == highest and digest != fingerprint for rev, digest in seen):
+        # Allocate the next even revision, reserving its successor for recovery.
+        revision = max(requested, (highest // 2 + 1) * 2)
+        print("::warning::Ubuntu/packaging inputs changed; review Ubuntu FFmpeg source deltas in the archive watch")
+    else:
+        # Pages repairs must never downgrade an odd recovery version. PPA uses
+        # the even generation and its reserved odd recovery only once.
+        existing = highest - highest % 2 if recovery else highest
+        revision = max(requested, existing)
+    return revision, revision + 1 if revision % 2 == 0 else revision
+
+
+def pages_decision(base: str, revision: int, fingerprint: str = "", indexes=None) -> bool:
     needed = False
     ahead = []
     for series in SERIES:
-        candidate = ubuntu_version(base, series, revision)
+        candidate = ubuntu_version(base, series, revision, fingerprint)
         for arch in ("amd64", "arm64"):
-            versions = get_pages_versions(series, arch)
+            versions = indexes[series, arch] if indexes is not None else get_pages_versions(series, arch)
             current = newest(versions)
             changed = current is None or compare_versions(current, candidate) < 0
             print(f"pages/{series}/{arch}: {current or 'none'}; candidate {candidate}: {changed}")
@@ -119,16 +147,16 @@ def ppa_suite_decision(candidate: str, repair: str, sources: list[dict], arches:
     return False, False, False
 
 
-def ppa_decision(base: str, revision: int, repair_revision: int) -> tuple[bool, bool, bool]:
+def ppa_decision(base: str, revision: int, repair_revision: int, fingerprint: str = "", records=None) -> tuple[bool, bool, bool]:
     enabled = enabled_arches()
     needed, recovery, healthy = False, False, True
     for series in SERIES:
         arches = enabled - ({"amd64v3"} if series == "noble" else set())
         if not arches:
             raise ValueError(f"No eligible enabled PPA processors for {series}")
-        sources = fetch_sources(OWNER, ARCHIVE, series)
-        candidate = ubuntu_version(base, series, revision)
-        repair = ubuntu_version(base, series, max(revision, repair_revision))
+        sources = records[series] if records is not None else fetch_sources(OWNER, ARCHIVE, series)
+        candidate = ubuntu_version(base, series, revision, fingerprint)
+        repair = ubuntu_version(base, series, max(revision, repair_revision), fingerprint)
         print(f"ppa/{series}: candidate {candidate}; enabled: {sorted(arches)}")
         update, retry, ok = ppa_suite_decision(candidate, repair, sources, arches)
         needed |= update
@@ -142,19 +170,34 @@ def main() -> None:
     parser.add_argument("--channel", choices=["ppa", "pages"], required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--revision", type=int, required=True)
-    parser.add_argument("--repair-revision", type=int, required=True)
+    parser.add_argument("--fingerprint", required=True)
     args = parser.parse_args()
+    if not re.fullmatch(r"[a-f0-9]{12}", args.fingerprint):
+        raise ValueError("Invalid Ubuntu build-input fingerprint")
     recovery, healthy = False, True
     if args.channel == "pages":
-        needed = pages_decision(args.base, args.revision)
+        indexes = {(series, arch): get_pages_versions(series, arch)
+                   for series in SERIES for arch in ("amd64", "arm64")}
+        versions = {series: [v for arch in ("amd64", "arm64") for v in indexes[series, arch]]
+                    for series in SERIES}
+        revision, _ = select_channel_revision(args.base, args.revision, args.fingerprint, versions)
+        needed = pages_decision(args.base, revision, args.fingerprint, indexes)
     else:
-        needed, recovery, healthy = ppa_decision(args.base, args.revision, args.repair_revision)
+        records = {series: fetch_sources(OWNER, ARCHIVE, series) for series in SERIES}
+        versions = {series: [s["source_package_version"] for s in entries]
+                    for series, entries in records.items()}
+        revision, repair = select_channel_revision(args.base, args.revision, args.fingerprint,
+                                                   versions, recovery=True)
+        needed, recovery, healthy = ppa_decision(args.base, revision, repair, args.fingerprint, records)
+        if recovery:
+            revision = repair
     print(f"Update needed: {needed}; recovery: {recovery}; healthy: {healthy}")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as handle:
             for name, value in (("update", needed), ("recovery", recovery), ("healthy", healthy)):
                 handle.write(f"{name}={str(value).lower()}\n")
+            handle.write(f"revision={revision}\n")
 
 
 if __name__ == "__main__":

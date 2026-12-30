@@ -1,0 +1,28 @@
+name: Validate Ubuntu archive and security watch
+on:
+  pull_request:
+    paths:
+      - 'scripts/ubuntu_watch.py'
+      - 'scripts/ubuntu_security_watch.py'
+      - 'scripts/check_launchpad.py'
+      - '.github/workflows/ubuntu-watch-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate official Ubuntu archive queries (read only)
+        env:
+          PYTHONPATH: scripts
+        run: python3 -c 'from ubuntu_watch import scan; scan("ci")'
+      - name: Validate Canonical OSV queries (read only)
+        if: always()
+        run: python3 scripts/ubuntu_security_watch.py

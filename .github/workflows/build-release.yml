@@ -3,6 +3,14 @@ name: Build validated FFmpeg release packages
 on:
   workflow_call:
     inputs:
+      ubuntu_sources:
+        description: Observed Ubuntu FFmpeg source versions by suite
+        required: true
+        type: string
+      fingerprint:
+        description: Ubuntu archive and packaging input fingerprint
+        required: true
+        type: string
       stable:
         description: Exact official stable FFmpeg version
         required: true
@@ -44,8 +52,11 @@ jobs:
           REVISION: ${{ inputs.revision }}
           FFMPEG_STABLE_VERSION: ${{ inputs.stable }}
           DEBIAN_SOURCE_VERSION: ${{ inputs.debian }}
+          UBUNTU_FINGERPRINT: ${{ inputs.fingerprint }}
+          UBUNTU_SOURCE_VERSIONS: ${{ inputs.ubuntu_sources }}
         run: |
           test -n "$FFMPEG_STABLE_VERSION" && test -n "$DEBIAN_SOURCE_VERSION"
+          [[ "$UBUNTU_FINGERPRINT" =~ ^[a-f0-9]{12}$ ]]
           bash scripts/build-source.sh "${{ matrix.series }}" "$REVISION"
           bash scripts/verify-source.sh "${{ matrix.series }}"
       - name: Upload prepared source for native builds

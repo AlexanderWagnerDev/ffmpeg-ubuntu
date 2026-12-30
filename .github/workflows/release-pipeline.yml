@@ -44,6 +44,8 @@ jobs:
     with:
       revision: ${{ needs.check.outputs.revision }}
       stable: ${{ needs.check.outputs.stable }}
+      fingerprint: ${{ needs.check.outputs.fingerprint }}
+      ubuntu_sources: ${{ needs.check.outputs.ubuntu_sources }}
       debian: ${{ needs.check.outputs.debian }}
     permissions:
       contents: read
@@ -87,6 +89,7 @@ jobs:
           PAGES_CHECK: ${{ needs.check.outputs.pages_check }}
           PPA_CHECK: ${{ needs.check.outputs.ppa_check }}
           PPA_HEALTH: ${{ needs.check.outputs.ppa_health }}
+          SECURITY_CHECK: ${{ needs.check.outputs.security_check }}
         run: |
           set -euo pipefail
           failed=0
@@ -104,6 +107,10 @@ jobs:
           fi
           if [[ "$PPA_CHECK" == 'success' && "$PPA_HEALTH" != 'true' ]]; then
             echo "::error::Launchpad binary publication is incomplete or failed; see release check"
+            failed=1
+          fi
+          if [[ "$SECURITY_CHECK" != 'success' ]]; then
+            echo "::error::Ubuntu security advisory watch could not be completed; package publication was independent"
             failed=1
           fi
           exit "$failed"

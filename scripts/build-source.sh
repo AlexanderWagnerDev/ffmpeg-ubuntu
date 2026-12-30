@@ -66,7 +66,7 @@ if dpkg --compare-versions "$UPSTREAM_RELEASE" gt "$DEBIAN_UPSTREAM"; then
   SOURCE_DIR="$WORK/ffmpeg-$UPSTREAM_RELEASE"
 fi
 DEBIAN_VERSION="$PACKAGE_BASE"
-NEW_VERSION="$(python3 "$ROOT/scripts/package_version.py" "$DEBIAN_VERSION" "$SERIES" "$REVISION")"
+NEW_VERSION="$(python3 "$ROOT/scripts/package_version.py" "$DEBIAN_VERSION" "$SERIES" "$REVISION" --ubuntu-fingerprint "${UBUNTU_FINGERPRINT:-}")"
 # Select the compatibility level from the TARGET Ubuntu suite (not the CI
 # runner): Noble/Resolute provide debhelper 13, Stonking provides debhelper 14.
 python3 "$ROOT/scripts/patch_ubuntu_control.py" "$SOURCE_DIR/debian/control" "$SERIES"
@@ -88,8 +88,13 @@ fi
 export DEBFULLNAME="Alexander Wagner"
 export DEBEMAIL="info@alexanderwagnerdev.com"
 cd "$SOURCE_DIR"
+CHANGELOG_MESSAGE="Rebuild stable FFmpeg $UPSTREAM_RELEASE for Ubuntu $SERIES (revision $REVISION)."
+if [[ -n "${UBUNTU_FINGERPRINT:-}" ]]; then
+  UBUNTU_OBSERVED="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$UBUNTU_SOURCE_VERSIONS" "$SERIES")"
+  CHANGELOG_MESSAGE+=" Ubuntu input fingerprint $UBUNTU_FINGERPRINT; archive FFmpeg $UBUNTU_OBSERVED observed (Ubuntu-only patches require separate review)."
+fi
 dch --newversion "$NEW_VERSION" --distribution "$SERIES" --force-distribution \
-  "Rebuild stable FFmpeg $UPSTREAM_RELEASE for Ubuntu $SERIES (revision $REVISION)."
+  "$CHANGELOG_MESSAGE"
 # The source tree's upstream Changelog comes from the verified upstream tarball
 # or signed Debian source. Include the exact release's own notes in the PPA UI.
 python3 "$ROOT/scripts/ffmpeg_changelog.py" \

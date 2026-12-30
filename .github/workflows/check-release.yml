@@ -14,6 +14,12 @@ on:
         required: false
         default: ''
     outputs:
+      fingerprint:
+        value: ${{ jobs.check.outputs.fingerprint }}
+      ubuntu_sources:
+        value: ${{ jobs.check.outputs.ubuntu_sources }}
+      security_check:
+        value: ${{ jobs.check.outputs.security_check }}
       stable:
         value: ${{ jobs.check.outputs.stable }}
       debian:
@@ -45,6 +51,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     outputs:
+      fingerprint: ${{ steps.plan.outputs.fingerprint }}
+      ubuntu_sources: ${{ steps.plan.outputs.ubuntu_sources }}
+      security_check: ${{ steps.security.outcome }}
       stable: ${{ steps.plan.outputs.stable }}
       debian: ${{ steps.plan.outputs.debian }}
       revision: ${{ steps.decide.outputs.revision }}
@@ -74,22 +83,26 @@ jobs:
         env:
           REQUESTED_REVISION: ${{ inputs.revision }}
         run: python3 scripts/release_plan.py
+      - name: Report recent Ubuntu FFmpeg security advisories
+        id: security
+        continue-on-error: true
+        run: python3 scripts/ubuntu_security_watch.py
       - name: Compare stable FFmpeg with GitHub Pages APT
         id: pages
         continue-on-error: true
         env:
           BASE: ${{ steps.plan.outputs.base }}
           REVISION: ${{ steps.plan.outputs.revision }}
-          REPAIR_REVISION: ${{ steps.plan.outputs.repair_revision }}
-        run: python3 scripts/needs_release.py --channel pages --base "$BASE" --revision "$REVISION" --repair-revision "$REPAIR_REVISION"
+          FINGERPRINT: ${{ steps.plan.outputs.fingerprint }}
+        run: python3 scripts/needs_release.py --channel pages --base "$BASE" --revision "$REVISION" --fingerprint "$FINGERPRINT"
       - name: Compare stable FFmpeg with Launchpad PPA
         id: ppa
         continue-on-error: true
         env:
           BASE: ${{ steps.plan.outputs.base }}
           REVISION: ${{ steps.plan.outputs.revision }}
-          REPAIR_REVISION: ${{ steps.plan.outputs.repair_revision }}
-        run: python3 scripts/needs_release.py --channel ppa --base "$BASE" --revision "$REVISION" --repair-revision "$REPAIR_REVISION"
+          FINGERPRINT: ${{ steps.plan.outputs.fingerprint }}
+        run: python3 scripts/needs_release.py --channel ppa --base "$BASE" --revision "$REVISION" --fingerprint "$FINGERPRINT"
       - name: Decide which channels require publication
         id: decide
         shell: bash
@@ -102,8 +115,9 @@ jobs:
           STABLE_VERSION: ${{ steps.plan.outputs.stable }}
           DEBIAN_VERSION: ${{ steps.plan.outputs.debian }}
           REVISION: ${{ steps.plan.outputs.revision }}
-          REPAIR_REVISION: ${{ steps.plan.outputs.repair_revision }}
-          PPA_RECOVERY: ${{ steps.ppa.outputs.recovery }}
+          PAGES_REVISION: ${{ steps.pages.outputs.revision }}
+          PPA_REVISION: ${{ steps.ppa.outputs.revision }}
+          FINGERPRINT: ${{ steps.plan.outputs.fingerprint }}
           PPA_HEALTH: ${{ steps.ppa.outputs.healthy }}
         run: |
           set -euo pipefail
@@ -123,8 +137,13 @@ jobs:
             ppa="$PPA_UPDATE"
             if [[ "$FORCE" == 'true' ]]; then ppa=true; fi
           fi
-          if [[ "$PPA_CHECK" == 'success' && "$PPA_RECOVERY" == 'true' ]]; then
-            REVISION="$REPAIR_REVISION"
+          if [[ "$PAGES_CHECK" == 'success' ]]; then
+            [[ "$PAGES_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
+            if (( PAGES_REVISION > REVISION )); then REVISION="$PAGES_REVISION"; fi
+          fi
+          if [[ "$PPA_CHECK" == 'success' ]]; then
+            [[ "$PPA_REVISION" =~ ^[1-9][0-9]*$ ]] || exit 1
+            if (( PPA_REVISION > REVISION )); then REVISION="$PPA_REVISION"; fi
           fi
           build=false
           if [[ "$pages" == 'true' || "$ppa" == 'true' ]]; then
@@ -144,6 +163,7 @@ jobs:
             echo "- Latest stable: ${STABLE_VERSION:-unavailable}"
             echo "- Debian source: $DEBIAN_VERSION"
             echo "- Package revision: $REVISION"
+            echo "- Ubuntu build-input fingerprint: $FINGERPRINT"
             echo "- Launchpad binary health: ${PPA_HEALTH:-unavailable}"
             echo "- Build required: $build"
             echo "- GitHub Pages check: $PAGES_CHECK (publish: $pages)"

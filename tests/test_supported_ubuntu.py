@@ -91,12 +91,16 @@ class SupportedUbuntuTests(unittest.TestCase):
 
     def test_only_pipeline_has_a_release_schedule(self):
         workflows = ROOT / ".github/workflows"
-        scheduled = [
+        # Markdown formatting is scheduled maintenance, not a package release.
+        maintenance_workflows = {"format-markdown.yml"}
+        scheduled = {
             path.name
-            for path in workflows.glob("*.yml")
-            if "  schedule:" in path.read_text()
-        ]
-        self.assertEqual(scheduled, ["release-pipeline.yml"])
+            for pattern in ("*.yml", "*.yaml")
+            for path in workflows.glob(pattern)
+            if path.name not in maintenance_workflows
+            and "  schedule:" in path.read_text()
+        }
+        self.assertEqual(scheduled, {"release-pipeline.yml"})
 
     def test_release_schedule_and_push_triggers(self):
         pipeline = (ROOT / ".github/workflows/release-pipeline.yml").read_text()

@@ -1,12 +1,19 @@
 # Installing FFmpeg for Ubuntu
 
-Packages target **Ubuntu 24.04 LTS (Noble), 26.04 LTS (Resolute), and 26.10 (Stonking)**, each on **AMD64 and ARM64**. Verify that binary packages are available for your system before installing.
+Packages target **Ubuntu 24.04 LTS (Noble), 26.04 LTS (Resolute), and 26.10 (Stonking)**, each on
+**AMD64 and ARM64**. Verify that binary packages are available for your system before installing.
 
 ## Option 1: Launchpad PPA
 
-Launchpad supports building source uploads for `amd64`, `amd64v3`, `arm64`, `armhf`, `ppc64el`, `riscv64`, and `s390x`, if enabled for this PPA and supported for the Ubuntu release. `amd64v3` is not available on Ubuntu 24.04. These architectures are **not guaranteed to have successful FFmpeg builds**, so check [the PPA's published packages](https://launchpad.net/~alexanderwagnerdev/+archive/ubuntu/ffmpeg/+packages) for your particular Ubuntu version and hardware before installing.
+Launchpad supports building source uploads for `amd64`, `amd64v3`, `arm64`, `armhf`, `ppc64el`,
+`riscv64`, and `s390x`, if enabled for this PPA and supported for the Ubuntu release. `amd64v3` is
+not available on Ubuntu 24.04. These architectures are **not guaranteed to have successful FFmpeg
+builds**, so check
+[the PPA's published packages](https://launchpad.net/~alexanderwagnerdev/+archive/ubuntu/ffmpeg/+packages)
+for your particular Ubuntu version and hardware before installing.
 
-Check the [FFmpeg PPA](https://launchpad.net/~alexanderwagnerdev/+archive/ubuntu/ffmpeg) for published packages matching your Ubuntu release.
+Check the [FFmpeg PPA](https://launchpad.net/~alexanderwagnerdev/+archive/ubuntu/ffmpeg) for
+published packages matching your Ubuntu release.
 
 ```bash
 sudo apt update
@@ -27,11 +34,14 @@ ffprobe -version
 
 ## Option 2: Independent GitHub Pages APT repository
 
-**URL:** https://alexanderwagnerdev.github.io/ffmpeg-ubuntu/
+**URL:** <https://alexanderwagnerdev.github.io/ffmpeg-ubuntu/>
 
-The Pages channel is a separate, signed APT repository. **Do not add it until its first deployment has succeeded** and the signing public key is available.
+The Pages channel is a separate, signed APT repository. **Do not add it until its first deployment
+has succeeded** and the signing public key is available.
 
-Verify the public key's fingerprint against an independent trusted source before trusting the repository. Downloading a public key from the same site hosting the packages does not by itself establish its ownership.
+Verify the public key's fingerprint against an independent trusted source before trusting the
+repository. Downloading a public key from the same site hosting the packages does not by itself
+establish its ownership.
 
 ```bash
 sudo apt update
@@ -75,11 +85,16 @@ APT chooses your native architecture and the configured source uses your install
 
 ## Troubleshooting
 
-**No candidate:** Check `dpkg --print-architecture`, your Ubuntu codename (`. /etc/os-release && echo "$VERSION_CODENAME"`), and whether the repository has published matching packages.
+**No candidate:** Check `dpkg --print-architecture`, your Ubuntu codename
+(`. /etc/os-release && echo "$VERSION_CODENAME"`), and whether the repository has published matching
+packages.
 
-**Unexpected versions:** Inspect `apt-cache policy ffmpeg`. Do not disable Ubuntu security repositories or use overly broad pinning rules.
+**Unexpected versions:** Inspect `apt-cache policy ffmpeg`. Do not disable Ubuntu security
+repositories or use overly broad pinning rules.
 
-**Missing dependencies or shared libraries:** Do not force-install random Debian packages or alter system-wide library paths. [Report the package version and complete error](https://github.com/AlexanderWagnerDev/ffmpeg-ubuntu/issues).
+**Missing dependencies or shared libraries:** Do not force-install random Debian packages or alter
+system-wide library paths.
+[Report the package version and complete error](https://github.com/AlexanderWagnerDev/ffmpeg-ubuntu/issues).
 
 ## Remove a package source
 
@@ -98,4 +113,5 @@ sudo rm -f /etc/apt/keyrings/ffmpeg-ubuntu.gpg
 sudo apt update
 ```
 
-Removing a repository does not automatically uninstall or downgrade already installed packages. Review installed versions before attempting a rollback.
+Removing a repository does not automatically uninstall or downgrade already installed packages.
+Review installed versions before attempting a rollback.
